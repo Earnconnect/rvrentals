@@ -482,7 +482,7 @@
     const id = 'f_' + f.key;
     const val = v ?? '';
     const req = f.required ? 'required' : '';
-    const full = ['textarea', 'list', 'image'].includes(f.type) ? 'full' : '';
+    const full = ['textarea', 'list', 'images'].includes(f.type) ? 'full' : '';
     let input;
     switch (f.type) {
       case 'select': input = `<select id="${id}" name="${f.key}" ${req}>${f.options.map(o => `<option ${String(o) === String(val) ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`; break;
@@ -494,8 +494,11 @@
       case 'color': input = `<input id="${id}" name="${f.key}" type="color" value="${esc(val || '#F26B3A')}" style="height:46px;padding:4px">`; break;
       case 'textarea': input = `<textarea id="${id}" name="${f.key}">${esc(val)}</textarea>`; break;
       case 'list': input = `<textarea id="${id}" name="${f.key}" placeholder="One per line">${esc((Array.isArray(v) ? v : []).join('\n'))}</textarea>`; break;
-      case 'image': input = `<div class="img-field"><div class="thumb" data-thumb>${val ? `<img src="${esc(val)}" alt="">` : '<span class="small muted" style="display:grid;place-items:center;height:100%;text-align:center">Stock photo</span>'}</div>
-        <div style="flex:1"><input id="${id}" name="${f.key}" value="${esc(val)}" placeholder="Image URL, or upload →"><div style="display:flex;gap:.5rem;margin-top:.4rem"><label class="btn btn-ghost btn-sm" style="margin:0">Upload photo<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden data-upload></label><button type="button" class="btn btn-ghost btn-sm" data-clearimg>Use stock photo</button></div></div></div>`; break;
+      case 'images': input = `<input type="hidden" id="${id}" name="${f.key}" value="${esc(JSON.stringify(Array.isArray(v) ? v : []))}">
+        <div class="photo-grid" data-photo-grid></div>
+        <div class="photo-actions"><label class="btn btn-ghost btn-sm" style="margin:0">Upload photos<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden data-upload></label>
+          <input type="url" data-photo-link placeholder="…or paste a photo link"><button type="button" class="btn btn-ghost btn-sm" data-photo-add>Add link</button></div>
+        <p class="small muted" style="margin:.5rem 0 0" data-photo-hint></p>`; break;
       default: input = `<input id="${id}" name="${f.key}" value="${esc(val)}" ${req}>`;
     }
     return `<div class="field ${full}${f.standalone ? ' standalone-only' : ''}${f.campOnly ? ' campground-only' : ''}"><label for="${id}">${esc(f.label)}${f.required ? ' *' : ''}</label>${input}</div>`;
@@ -507,6 +510,7 @@
       if (!el) continue;
       if (f.type === 'bool') out[f.key] = el.checked;
       else if (f.type === 'list') out[f.key] = el.value.split('\n').map(s => s.trim()).filter(Boolean);
+      else if (f.type === 'images') out[f.key] = JSON.parse(el.value || '[]');
       else out[f.key] = el.value;
     }
     return out;
@@ -542,8 +546,10 @@
     const defaults = { rvs: { status: 'active', min_nights: 2, miles_per_night: 100, color: '#F26B3A', type: 'Class C Motorhome' }, lots: { status: 'active', min_nights: 1, water: 1, sewer: 1, wifi: 1, amps: '30/50', max_length: 40, site_type: 'Back-in', campground_id: campFilter || schema.fields.find(f => f.key === 'campground_id')?.options[0]?.[0] }, testimonials: { status: 'published', rating: 5 }, campgrounds: { status: 'active', amenities: ['Full hookups', 'Free Wi-Fi', 'Bathhouse & laundry', 'Pet friendly'] }, sales: { status: 'available', category: 'rv', condition: 'Used', color: '#1F6F5C' } }[name];
     // Imported drafts fill the form; empty values keep the defaults.
     const draft = imported ? Object.fromEntries(Object.entries(imported.draft).filter(([, v]) => v !== null && v !== '' && !(Array.isArray(v) && !v.length))) : {};
-    const data = row || { ...defaults, ...draft };
+    const data = { ...(row || { ...defaults, ...draft }) };
     if (!row && imported?.draft.standalone) data.campground_id = '';
+    // An imported listing arrives with just its main photo.
+    if (!data.photos?.length && data.image_url) data.photos = [data.image_url];
     const title = row ? `Edit ${row[schema.title]}` : `Add ${schema.label.replace(/s$/, '').replace('Fleet', 'RV')}${imported ? ` · imported from ${imported.source}` : ''}`;
     const notes = imported ? `<div class="full alert alert-warn import-notes"><strong>Check before saving:</strong><ul>${imported.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>` : '';
     const m = modal(title, `<form id="edit" class="form-grid" novalidate><div class="full" id="eErr"></div>${notes}${schema.fields.map(f => fieldHtml(f, data[f.key])).join('')}</form>`,
@@ -562,22 +568,63 @@
       };
       campSel.addEventListener('change', sync); sync();
     }
-    const imgInput = form.elements.image_url;
-    const setThumb = url => { const th = $('[data-thumb]', form); if (th) th.innerHTML = url ? `<img src="${esc(url)}" alt="">` : '<span class="small muted" style="display:grid;place-items:center;height:100%;text-align:center">Stock photo</span>'; };
-    if (imgInput) imgInput.oninput = () => setThumb(imgInput.value);
-    const up = $('[data-upload]', form);
-    if (up) up.onchange = async () => {
-      const file = up.files[0];
-      if (!file) return;
-      if (file.size > 25 * 1024 * 1024) return toast('Images must be under 25 MB.', true);
-      try {
-        const data = await shrinkImage(file);
-        const r = await api('/upload', { method: 'POST', body: { data } });
-        imgInput.value = r.url; setThumb(r.url); toast('Photo uploaded');
-      } catch (e) { toast(e.message, true); }
-    };
-    const clr = $('[data-clearimg]', form);
-    if (clr) clr.onclick = () => { imgInput.value = ''; setThumb(''); };
+    // Photos: the first one is the main photo. Staff can upload several at once, reorder and remove them.
+    const photosEl = form.elements.photos;
+    if (photosEl) {
+      const MAX_PHOTOS = 20;
+      let photos = JSON.parse(photosEl.value || '[]');
+      const grid = $('[data-photo-grid]', form), hint = $('[data-photo-hint]', form), up = $('[data-upload]', form), link = $('[data-photo-link]', form);
+      const idle = () => photos.length > 1 ? 'The main photo is shown on listing cards. Tap ★ on another photo to make it the main one.' : `You can add up to ${MAX_PHOTOS} photos. Select several at once to upload them together.`;
+      const draw = () => {
+        photosEl.value = JSON.stringify(photos);
+        grid.innerHTML = photos.length ? photos.map((u, i) => `<div class="photo-tile${i ? '' : ' main'}"><img src="${esc(u)}" alt="">${i ? '' : '<span class="tag">Main</span>'}
+          <div class="photo-btns">${i ? `<button type="button" data-main="${i}" title="Use as the main photo" aria-label="Use as the main photo">★</button>` : ''}<button type="button" data-rm="${i}" title="Remove photo" aria-label="Remove photo">×</button></div></div>`).join('')
+          : '<div class="photo-empty small muted" style="grid-column:1/-1">No photos yet. A stock photo is shown until you add one.</div>';
+        hint.textContent = idle();
+      };
+      grid.onclick = e => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.dataset.rm) photos.splice(Number(b.dataset.rm), 1);
+        else if (b.dataset.main) photos.unshift(photos.splice(Number(b.dataset.main), 1)[0]);
+        draw();
+      };
+      const addLink = () => {
+        const u = link.value.trim();
+        if (!u) return;
+        if (!/^https?:\/\//i.test(u)) return toast('Photo links must start with http:// or https://', true);
+        if (photos.length >= MAX_PHOTOS) return toast(`A listing can have up to ${MAX_PHOTOS} photos.`, true);
+        if (!photos.includes(u)) photos.push(u);
+        link.value = ''; draw();
+      };
+      $('[data-photo-add]', form).onclick = addLink;
+      link.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addLink(); } };
+      up.onchange = async () => {
+        let files = [...up.files];
+        up.value = '';
+        if (!files.length) return;
+        const room = MAX_PHOTOS - photos.length;
+        if (files.length > room) { toast(`A listing can have up to ${MAX_PHOTOS} photos.${room > 0 ? ` Uploading the first ${room}.` : ''}`, true); files = files.slice(0, Math.max(room, 0)); }
+        if (!files.length) return;
+        const save = $('#saveBtn', m.el);
+        save.disabled = true;
+        let done = 0; const failed = [];
+        // One photo per request, so each stays under the server's request size limit.
+        for (const [i, file] of files.entries()) {
+          hint.textContent = `Uploading photo ${i + 1} of ${files.length}…`;
+          try {
+            if (file.size > 25 * 1024 * 1024) throw new Error('Images must be under 25 MB.');
+            const r = await api('/upload', { method: 'POST', body: { data: await shrinkImage(file) } });
+            photos.push(r.url); done++; draw();
+          } catch (e) { failed.push(`${file.name}: ${e.message}`); }
+        }
+        save.disabled = false;
+        draw();
+        if (failed.length) toast(`${failed.length} photo${failed.length > 1 ? 's' : ''} couldn’t be uploaded. ${failed[0]}`, true);
+        else toast(done > 1 ? `${done} photos uploaded` : 'Photo uploaded');
+      };
+      draw();
+    }
     $('#saveBtn', m.el).onclick = async () => {
       const body = collect(form, schema.fields);
       try {

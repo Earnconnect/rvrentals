@@ -540,6 +540,8 @@ export async function initSchema() {
     await db.exec(`ALTER TABLE lots ADD COLUMN name TEXT; ALTER TABLE lots ADD COLUMN location TEXT;
       ALTER TABLE lots ADD COLUMN address TEXT; ALTER TABLE lots ADD COLUMN amenities TEXT DEFAULT '[]';`);
   }
+  // Listings can carry several photos (a JSON list of links). image_url stays as the main photo.
+  for (const t of ['rvs', 'campgrounds', 'lots', 'sales']) if (!await hasColumn(t, 'photos')) await db.exec(`ALTER TABLE ${t} ADD COLUMN photos TEXT DEFAULT '[]'`);
   // Payments recorded before the payment history existed become one entry each, so totals keep adding up.
   await db.exec(`INSERT INTO payments (booking_id, amount, method, note, paid_on)
     SELECT id, amount_paid, 'Other', 'Recorded before payment history', substr(created_at, 1, 10) FROM bookings b

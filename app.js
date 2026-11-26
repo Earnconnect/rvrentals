@@ -78,6 +78,8 @@ function hydrate(row) {
   if ('features' in o) o.features = parseJSON(o.features, []);
   if ('addons' in o) o.addons = parseJSON(o.addons, []);
   if ('amenities' in o) o.amenities = parseJSON(o.amenities, []);
+  // Listings saved before multiple photos existed only have their main photo.
+  if ('photos' in o) { o.photos = parseJSON(o.photos, []); if (!o.photos.length && o.image_url) o.photos = [o.image_url]; }
   return o;
 }
 
@@ -664,7 +666,7 @@ const SCHEMAS = {
       { key: 'status', label: 'Status', type: 'select', options: ['active', 'maintenance', 'retired'] },
       { key: 'featured', label: 'Featured on home page', type: 'bool' },
       { key: 'color', label: 'Accent color', type: 'color' },
-      { key: 'image_url', label: 'Photo', type: 'image' },
+      { key: 'photos', label: 'Photos', type: 'images' },
       { key: 'description', label: 'Description', type: 'textarea' },
       { key: 'features', label: 'Features (one per line)', type: 'list' },
       { key: 'source_url', label: 'Imported from (link, staff only)', type: 'text' }
@@ -691,7 +693,7 @@ const SCHEMAS = {
       { key: 'status', label: 'Status', type: 'select', options: ['active', 'hidden'] },
       { key: 'sort_order', label: 'Display order (1 = first)', type: 'int' },
       { key: 'featured', label: 'Featured (shown first)', type: 'bool' },
-      { key: 'image_url', label: 'Photo', type: 'image' },
+      { key: 'photos', label: 'Photos', type: 'images' },
       { key: 'description', label: 'Description', type: 'textarea' },
       { key: 'amenities', label: 'Amenities (one per line)', type: 'list' },
       { key: 'features', label: 'Highlights (one per line)', type: 'list' }
@@ -713,7 +715,7 @@ const SCHEMAS = {
       { key: 'nightly_rate', label: 'Nightly rate ($)', type: 'real', required: true }, { key: 'weekly_rate', label: 'Weekly rate ($)', type: 'real' },
       { key: 'monthly_rate', label: 'Monthly rate ($)', type: 'real' }, { key: 'min_nights', label: 'Minimum nights', type: 'int' },
       { key: 'status', label: 'Status', type: 'select', options: ['active', 'maintenance', 'closed'] },
-      { key: 'image_url', label: 'Photo', type: 'image' },
+      { key: 'photos', label: 'Photos', type: 'images' },
       { key: 'description', label: 'Description', type: 'textarea' },
       { key: 'features', label: 'Features (one per line)', type: 'list' },
       { key: 'source_url', label: 'Imported from (link, staff only)', type: 'text' }
@@ -733,7 +735,7 @@ const SCHEMAS = {
       { key: 'lot_size', label: 'Lot size', type: 'text' }, { key: 'location', label: 'Location', type: 'text' },
       { key: 'featured', label: 'Featured', type: 'bool' },
       { key: 'color', label: 'Accent color', type: 'color' },
-      { key: 'image_url', label: 'Photo', type: 'image' },
+      { key: 'photos', label: 'Photos', type: 'images' },
       { key: 'description', label: 'Description', type: 'textarea' },
       { key: 'features', label: 'Features (one per line)', type: 'list' },
       { key: 'source_url', label: 'Imported from (link, staff only)', type: 'text' }
@@ -741,6 +743,7 @@ const SCHEMAS = {
   }
 };
 
+const MAX_PHOTOS = 20;
 async function coerce(field, v) {
   if (v === undefined) return undefined;
   switch (field.type) {
@@ -748,6 +751,12 @@ async function coerce(field, v) {
     case 'real': return v === '' || v === null ? null : round2(v);
     case 'bool': return v ? 1 : 0;
     case 'list': return JSON.stringify((Array.isArray(v) ? v : String(v).split('\n')).map(s => str(s, 200)).filter(Boolean));
+    case 'images': {
+      const urls = [...new Set((Array.isArray(v) ? v : [v]).map(s => str(s, 1000)).filter(Boolean))];
+      if (urls.some(u => !/^(https?:\/\/|\/uploads\/)/i.test(u))) throw new HttpError(400, 'Photo links must start with http:// or https://.');
+      if (urls.length > MAX_PHOTOS) throw new HttpError(400, `A listing can have up to ${MAX_PHOTOS} photos.`);
+      return JSON.stringify(urls);
+    }
     case 'select': if (!field.options.includes(v)) throw new HttpError(400, `Invalid ${field.label}.`); return v;
     case 'ref': {
       if (v === '' || v === null) return null;
@@ -767,6 +776,8 @@ async function buildRecord(schema, body, partial) {
     if ((f.type === 'int' || f.type === 'real') && val !== null && (Number.isNaN(val) || val < 0)) throw new HttpError(400, `${f.label} must be a positive number.`);
     rec[f.key] = val;
   }
+  // The first photo is the main one, shown on cards, in emails and in search results.
+  if (rec.photos !== undefined) rec.image_url = JSON.parse(rec.photos)[0] || null;
   return rec;
 }
 

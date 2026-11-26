@@ -40,7 +40,9 @@
 
   function gallery(kind, item) {
     const g = window.RFArt.gallery(kind, item);
-    const html = `<div class="gallery ${g.photos.length === 1 ? 'single' : ''}">${g.photos.map((p, i) => `<button type="button" data-i="${i}" aria-label="View photo ${i + 1}"><img src="${esc(p.url)}" alt="${esc(p.alt)}" ${i ? 'loading="lazy"' : 'fetchpriority="high"'}></button>`).join('')}</div>
+    // The page shows up to four photos; the rest open in the full-screen viewer.
+    const n = g.photos.length, more = n - 4;
+    const html = `<div class="gallery ${n === 1 ? 'single' : n < 4 ? 'n' + n : ''}">${g.photos.slice(0, 4).map((p, i) => `<button type="button" data-i="${i}" aria-label="${i === 3 && more > 0 ? `View all ${n} photos` : `View photo ${i + 1}`}" ${i === 3 && more > 0 ? `data-more="+${more} more"` : ''}><img src="${esc(p.url)}" alt="${esc(p.alt)}" ${i ? 'loading="lazy"' : 'fetchpriority="high"'}></button>`).join('')}</div>
       ${g.representative ? '<p class="gallery-note">Representative photos. Ask us for current photos of this exact unit.</p>' : ''}`;
     return { html, bind(root) { $$('.gallery button', root).forEach(b => b.onclick = () => lightbox(g.photos.map(p => p.url), Number(b.dataset.i))); } };
   }
@@ -727,11 +729,14 @@
     const bySection = {};
     [...visible].sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })).forEach(l => (bySection[l.section] ||= []).push(l));
     const amen = c.amenities?.length ? c.amenities : (S.amenities || []);
+    // The banner already shows the main photo, so a gallery only appears when there are more.
+    const campGal = c.photos?.length > 1 ? gallery('camp', c) : null;
     app.innerHTML = `<section class="page-banner">${art('camp', c, { large: true, eager: true })}
         <div class="container"><span class="eyebrow">${esc(c.location || 'Campground')}</span><h1>${esc(c.name)}</h1>
         <p>${c.pad_count} RV sites · ${c.from_rate != null ? `from ${money(c.from_rate)}/night` : ''}${c.monthly_from ? ` · from ${money(c.monthly_from)}/month` : ''}</p></div></section>
       <div class="container">
       <div class="crumbs"><a href="/sites">RV sites</a> / ${esc(c.name)}</div>
+      ${campGal ? campGal.html : ''}
       <div class="camp-intro">
         <div>${c.description ? `<p class="lead-text">${esc(c.description)}</p>` : ''}
           ${c.features?.length ? `<ul class="feature-list">${c.features.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>
@@ -751,6 +756,7 @@
       <h2>Sites & rates</h2>
       <div class="grid">${visible.map(l => lotCard(l, q)).join('')}</div>` : '<div class="empty"><h3>No sites listed yet</h3><p>Check back soon, or <a href="/contact">contact us</a> to reserve.</p></div>'}
       <div style="height:3rem"></div></div>`;
+    if (campGal) campGal.bind(app);
     bindSiteFilters(`/sites/park/${c.id}`);
   }
 

@@ -82,7 +82,8 @@
     },
     // Main photo plus supporting shots for detail pages. `representative` is true when stock photos are used.
     gallery(kind, item = {}) {
-      if (item.image_url) return { photos: [{ url: item.image_url, alt: altFor(kind, item) }], representative: false };
+      const own = item.photos?.length ? item.photos : item.image_url ? [item.image_url] : [];
+      if (own.length) return { photos: own.map(url => ({ url, alt: altFor(kind, item) })), representative: false };
       const main = keyFor(kind, item);
       const extra = kind === 'lot' ? ['resort-palms', 'band-sunset', 'lily-lake']
         : kind === 'sale' && item.category === 'lot' ? ['palms-sky', 'band-sunset', 'resort-palms']
