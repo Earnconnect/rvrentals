@@ -319,6 +319,32 @@ export function bookingCancelled(b, itemName, { byGuest = false } = {}) {
   });
 }
 
+// ---------- invitation (guest) ----------
+// Staff invite a guest to view a listing and book it online. `start`/`end` are optional suggested dates.
+export function listingInvite({ kind, item, label, name, email, message = '', start = '', end = '', url, fromRate = null }) {
+  const s = getSettings(), first = name.split(' ')[0], isRv = kind === 'rv';
+  const what = isRv ? 'RV' : kind === 'camp' ? 'campground' : 'RV site';
+  const hookups = [item.water && 'Water', item.sewer && 'Sewer', item.amps && `${item.amps} amp electric`, item.wifi && 'Wi-Fi'].filter(Boolean).join(' · ');
+  const facts = isRv ? [['RV', label, true], ['Type', [item.year, item.type].filter(Boolean).join(' ')], ['Sleeps', item.sleeps ? String(item.sleeps) : ''],
+      ['Pickup location', item.pickup_location], ['Nightly rate', money(item.nightly_rate), true], ['Weekly rate', item.weekly_rate ? money(item.weekly_rate) : '']]
+    : kind === 'camp' ? [['Campground', label, true], ['Location', item.location], ['Sites from', fromRate != null ? `${money(fromRate)} / night` : '', true]]
+    : [['RV site', label, true], ['Location', item.campground_id ? '' : item.location], ['Site type', item.site_type], ['Max rig length', item.max_length ? `${item.max_length} ft` : ''], ['Hookups', hookups],
+      ['Nightly rate', money(item.nightly_rate), true], ['Weekly rate', item.weekly_rate ? money(item.weekly_rate) : ''], ['Monthly rate', item.monthly_rate ? money(item.monthly_rate) : '']];
+  const dated = start && end;
+  const intro = `We’d love to host you. Take a look at <strong>${esc(label)}</strong>${dated ? ` for <strong>${fmtDate(start)}</strong> to <strong>${fmtDate(end)}</strong>` : ''}. You can see the photos and details and book it online in a few minutes.`;
+  return sendMail({
+    kind: 'listing_invite', to: email, subject: `${first}, you’re invited to book ${label}`,
+    html: layout({ preheader: `View the ${what} and book online${dated ? ` · ${fmtShort(start)} – ${fmtShort(end)}` : ''}`,
+      hero: { src: item.image_url ? absUrl(item.image_url) : stockPhoto(Art.keyFor(kind, item)), alt: label },
+      eyebrow: 'Personal invitation', title: `${first}, you’re invited to book with us`, intro,
+      body: (message ? quote(message) : '') + (dated ? tripDates({ kind: isRv ? 'rv' : 'lot', start_date: start, end_date: end }) : '') + rows(facts)
+        + (dated ? p('Your dates are filled in when you open the link. They aren’t held until you book, so reserve soon to keep them.') : ''),
+      cta: { label: kind === 'camp' ? 'View sites & book' : 'View & book', url },
+      footerNote: `You’re receiving this because a member of the ${esc(s.business_name || 'STAYCAMPRV')} team invited you. If you weren’t expecting it, you can ignore this email.` }),
+    text: plain([`${first}, you're invited to book ${label}.`, message, dated ? `Dates: ${fmtDate(start)} – ${fmtDate(end)}` : '', '', `View and book: ${url}`])
+  });
+}
+
 // ---------- acknowledgements (guest) ----------
 export async function inquiryAck({ name, email, kind, listingTitle }) {
   const label = { info: 'question', offer: 'offer', tour: 'tour request', financing: 'financing request' }[kind] || 'inquiry';

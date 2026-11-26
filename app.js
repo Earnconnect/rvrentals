@@ -954,6 +954,36 @@ admin.post('/bookings/:id/email', async (req, res) => {
   res.json({ ok: true, to: b.customer_email });
 });
 
+// ---------- invite a guest to a listing ----------
+// Emails a guest the listing's photo, key facts and a link to view and book it (with their dates filled in, if given).
+const INVITABLE = { rvs: { kind: 'rv', path: '/rentals/' }, lots: { kind: 'lot', path: '/sites/' }, campgrounds: { kind: 'camp', path: '/sites/park/' } };
+admin.post('/invite', async (req, res) => {
+  const body = req.body || {}, target = INVITABLE[body.target];
+  if (!target) throw new HttpError(400, 'Guests can be invited to RVs, RV sites and campgrounds.');
+  const row = await db.prepare(`SELECT * FROM ${body.target} WHERE id = ?`).get(Number(body.id));
+  if (!row) throw new HttpError(404, 'Listing not found.');
+  if (row.status !== 'active') throw new HttpError(400, 'This listing isn’t active, so guests can’t open it. Set its status to active first.');
+  const name = str(body.name, 100), email = str(body.email, 200).toLowerCase(), message = str(body.message, 1500);
+  if (!name) throw new HttpError(400, 'Please enter the guest’s name.');
+  if (!EMAIL_RE.test(email)) throw new HttpError(400, 'Please enter a valid guest email.');
+  const start = str(body.start, 10), end = str(body.end, 10), dated = Boolean(start || end);
+  if (dated) {
+    if (!isDate(start) || !isDate(end) || end <= start) throw new HttpError(400, 'Please enter both dates, with the end date after the start date (or leave both empty).');
+    if (start < todayStr()) throw new HttpError(400, 'The dates can’t be in the past.');
+    if (target.kind !== 'camp' && !await isAvailable(target.kind, row.id, start, end)) throw new HttpError(409, 'Those dates are already booked or blocked for this listing. Choose other dates, or leave them empty.');
+  }
+  if (!mail.mailEnabled()) throw new HttpError(400, 'Email is not set up. Add RESEND_API_KEY to the .env file.');
+  const item = hydrate(row);
+  const label = target.kind === 'lot' ? await itemLabel('lot', item) : item.name;
+  const fromRate = target.kind === 'camp'
+    ? (await db.prepare("SELECT MIN(nightly_rate) r FROM lots WHERE campground_id = ? AND status = 'active'").get(row.id)).r : null;
+  const url = `${BASE_URL}${target.path}${row.id}${dated ? `?start=${start}&end=${end}` : ''}`;
+  const r = await mail.listingInvite({ kind: target.kind, item, label, name, email, message, start: dated ? start : '', end: dated ? end : '', url, fromRate });
+  // A 400 so staff see the reason (the error handler hides the details of 5xx errors).
+  if (!r.ok) throw new HttpError(400, 'The invitation couldn’t be sent: ' + r.error);
+  res.json({ ok: true, to: email });
+});
+
 // ---------- email settings, test and log ----------
 admin.get('/email', async (req, res) => {
   res.json({ enabled: mail.mailEnabled(), from: mail.mailFrom(), staff_to: mail.staffAddress(), reply_to: mail.replyAddress(), user_email: req.user.email,

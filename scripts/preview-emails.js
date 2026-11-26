@@ -30,6 +30,9 @@ await mail.bookingConfirmed({ ...site, status: 'confirmed' }, 'RV Site A-03 · S
 await mail.paymentReceived({ ...rv, status: 'confirmed', payment_status: 'paid', amount_paid: 1689.45 }, 'Coral Breeze');
 await mail.bookingCancelled({ ...rv, status: 'cancelled' }, 'Coral Breeze', { byGuest: true });
 await mail.reviewRequest({ ...rv, status: 'completed' }, 'Coral Breeze');
+await mail.listingInvite({ kind: 'lot', label: 'Private Full-Hookup RV Site in Oro Valley', name: 'Maria Gonzalez', email: 'maria@example.com',
+  item: { name: 'Private Full-Hookup RV Site in Oro Valley', code: '1', section: 'Private site', location: 'Oro Valley, AZ', site_type: 'Back-in', max_length: 40, amps: '30/50', water: 1, sewer: 1, wifi: 1, nightly_rate: 55, monthly_rate: 950 },
+  message: 'Hi Maria, this is the site we talked about on the phone. It’s open for your dates.', start: day(14), end: day(19), url: 'https://staycamp.online/sites/1' });
 await mail.inquiryAck({ name: 'Maria Gonzalez', email: 'maria@example.com', kind: 'tour', listingTitle: 'Deeded Lakefront RV Lot W-12' });
 await mail.contactAck({ name: 'Maria Gonzalez', email: 'maria@example.com', subject: 'Group booking', message: 'Do you offer discounts for 5+ sites booked together for a rally?' });
 await mail.chatOfflineAck(chat, 'Is the Coral Breeze pet friendly?');

@@ -541,6 +541,33 @@
     }
     throw new Error('That photo is too large. Please choose a smaller one.');
   }
+  // ---------------- invite a guest ----------------
+  // Emails a guest a link to view a listing and book it online.
+  const INVITE = { rvs: ['Pickup', 'Return'], lots: ['Check-in', 'Check-out'], campgrounds: ['Check-in', 'Check-out'] };
+  function inviteModal(name, row) {
+    const label = name === 'lots' ? siteLabel(row) : row.name;
+    const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const m = modal('Invite a guest', `<form id="invForm" class="form-grid" novalidate>
+      <div class="full" id="invErr"></div>
+      <p class="full small muted" style="margin:0">We’ll email the guest the photo and details of <strong>${esc(label)}</strong> with a button to view it and book online.</p>
+      ${row.status !== 'active' ? '<div class="full alert alert-warn" style="margin:0">This listing isn’t active, so guests can’t open it. Set its status to active before inviting anyone.</div>' : ''}
+      <div class="field"><label for="inv_name">Guest name *</label><input id="inv_name" name="name" autocomplete="off" required></div>
+      <div class="field"><label for="inv_email">Guest email *</label><input id="inv_email" name="email" type="email" autocomplete="off" required></div>
+      <div class="field"><label for="inv_start">${INVITE[name][0]} (optional)</label><input id="inv_start" name="start" type="date" min="${today}"></div>
+      <div class="field"><label for="inv_end">${INVITE[name][1]} (optional)</label><input id="inv_end" name="end" type="date" min="${today}"></div>
+      <div class="field full"><label for="inv_msg">Personal note (optional)</label><textarea id="inv_msg" name="message" maxlength="1500" placeholder="e.g. Hi Maria, this is the site we talked about. It’s open for your dates."></textarea></div>
+    </form>`, '<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="invGo">Send invitation</button>');
+    const form = $('#invForm', m.el), btn = $('#invGo', m.el);
+    btn.onclick = async () => {
+      const d = formData(form);
+      btn.disabled = true; btn.textContent = 'Sending…'; $('#invErr', m.el).innerHTML = '';
+      try {
+        const r = await api('/invite', { method: 'POST', body: { target: name, id: row.id, ...d } });
+        m.close(); toast(`Invitation sent to ${r.to}`);
+      } catch (e) { $('#invErr', m.el).innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; btn.disabled = false; btn.textContent = 'Send invitation'; }
+    };
+  }
+
   function editModal(name, row, imported) {
     const schema = SCHEMA[name];
     const defaults = { rvs: { status: 'active', min_nights: 2, miles_per_night: 100, color: '#F26B3A', type: 'Class C Motorhome' }, lots: { status: 'active', min_nights: 1, water: 1, sewer: 1, wifi: 1, amps: '30/50', max_length: 40, site_type: 'Back-in', campground_id: campFilter || schema.fields.find(f => f.key === 'campground_id')?.options[0]?.[0] }, testimonials: { status: 'published', rating: 5 }, campgrounds: { status: 'active', amenities: ['Full hookups', 'Free Wi-Fi', 'Bathhouse & laundry', 'Pet friendly'] }, sales: { status: 'available', category: 'rv', condition: 'Used', color: '#1F6F5C' } }[name];
@@ -553,7 +580,7 @@
     const title = row ? `Edit ${row[schema.title]}` : `Add ${schema.label.replace(/s$/, '').replace('Fleet', 'RV')}${imported ? ` · imported from ${imported.source}` : ''}`;
     const notes = imported ? `<div class="full alert alert-warn import-notes"><strong>Check before saving:</strong><ul>${imported.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>` : '';
     const m = modal(title, `<form id="edit" class="form-grid" novalidate><div class="full" id="eErr"></div>${notes}${schema.fields.map(f => fieldHtml(f, data[f.key])).join('')}</form>`,
-      `${row ? '<button class="btn btn-danger left" id="delBtn">Delete</button>' : ''}<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="saveBtn">${row ? 'Save changes' : 'Create'}</button>`);
+      `${row ? '<button class="btn btn-danger left" id="delBtn">Delete</button>' : ''}${row && INVITE[name] ? '<button class="btn btn-ghost" id="inviteBtn">Invite a guest</button>' : ''}<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="saveBtn">${row ? 'Save changes' : 'Create'}</button>`);
     const form = $('#edit', m.el);
     // RV sites: name, location, address and amenities only matter for standalone sites (no campground).
     const campSel = name === 'lots' && form.elements.campground_id;
@@ -632,6 +659,8 @@
         m.close(); toast(row ? 'Saved' : 'Created'); resource(name);
       } catch (e) { $('#eErr', m.el).innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; m.el.scrollTop = 0; }
     };
+    const inv = $('#inviteBtn', m.el);
+    if (inv) inv.onclick = () => { m.close(); inviteModal(name, row); };
     const del = $('#delBtn', m.el);
     if (del) del.onclick = async () => {
       if (!confirm(`Delete "${row[schema.title]}"? This cannot be undone.`)) return;
