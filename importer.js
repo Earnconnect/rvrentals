@@ -172,9 +172,138 @@ function readRvngo(root) {
     specs
   };
 }
+// ---------- tidy formatting for RentScout imports ----------
+// Owner ads arrive as loose text. These helpers turn one into a clean description with headed sections and
+// checklists (the website shows "Heading:" lines as headings and "- item" lines as a checklist), plus amenities.
+const PHONE = /\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g;
+const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu;
+// Sentences written to the ad site or to callers, not to guests.
+const CHATTER = /\bmy ad\b|back and forth|looking forward to (?:speaking|hearing)|speak on the phone|area code|\bmessage (?:me )?for (?:more )?details|now taking applications|^available now[.!]?$|^thank you[.!]?$/i;
+const ACRONYMS = /^(rv|rvs|bbq|blm|atv|hoa|usa)$/i;
+const titleCase = s => clean(s).split(' ').map((w, i) => ACRONYMS.test(w) ? w.toUpperCase() : /^[A-Z]{2,3}[.,]?$/.test(w) ? w : i && SMALL.has(w.toLowerCase()) ? w.toLowerCase()
+  : /[a-z]/.test(w.slice(1)) && /[A-Z]/.test(w.slice(1)) ? w : w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+const mostlyCaps = s => { const l = s.replace(/[^A-Za-z]/g, ''); return l.length > 8 && l.replace(/[^A-Z]/g, '').length / l.length > 0.7; };
+// One line of ad copy → clean guest-facing text: no contact details, emoji, stray asterisks or shouting.
+function polish(s) {
+  s = clean(String(s).replace(EMOJI, '').replace(/[*_]+/g, ' ')).replace(/^[-–•·]\s*/, '');
+  s = s.split(/(?<=[.!?])\s+/).filter(sn => !CONTACT.test(sn) && !CHATTER.test(sn)).join(' ');
+  if (mostlyCaps(s)) s = s.toLowerCase().replace(/(^|[.!?]\s+)([a-z])/g, (m, a, b) => a + b.toUpperCase());
+  s = s.replace(PHONE, '').replace(/\s+([.,!?;:])/g, '$1').replace(/!{2,}/g, '!').replace(/\brvs?\b/gi, m => m.length > 2 ? 'RVs' : 'RV')
+    .replace(/\b(\d+)\s?amps?\b/gi, '$1 amp').replace(/\bwi-?fi\b/gi, 'Wi-Fi').replace(/\bbbq\b/gi, 'BBQ');
+  s = clean(s);
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+function formatAd(text, title) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean);
+  const sections = [{ head: '', items: [] }];
+  lines.forEach((raw, i) => {
+    const bare = clean(raw.replace(EMOJI, '').replace(/^\*+\s*|\s*\*+$/g, ''));
+    // Ads often repeat their title as the first line.
+    if (i === 0 && lines.length > 1 && bare.length < 120 && !bare.endsWith('.') && String(title).toLowerCase().includes(bare.slice(0, 15).toLowerCase())) return;
+    const bullet = bare.match(/^[-•–·✓✔]\s*(.+)/);
+    const caps = bare === bare.toUpperCase() && bare.replace(/[^A-Z]/g, '').length >= 4;
+    if (!bullet && bare.length <= 40 && !/\$|\d{3}/.test(bare) && (bare.endsWith(':') || caps)) {
+      sections.push({ head: titleCase(bare.replace(/:$/, '').toLowerCase()), items: [] });
+      return;
+    }
+    const t = polish(bullet ? bullet[1] : bare), sec = sections.at(-1);
+    if (t.length < 3) return;
+    if (bullet) sec.marked = true;
+    sec.items.push({ li: Boolean(bullet), text: t });
+  });
+  // Under a heading with no bullet marks, short lines are the list.
+  for (const sec of sections.slice(1)) if (!sec.marked) sec.items.forEach(it => { it.li = it.text.length < 140; });
+  // Before the first heading: price lines move to "Rates & terms", loose bullets to "Site details".
+  const intro = sections[0], priceLines = intro.items.filter(it => /\$\s?\d/.test(it.text) && it.text.length < 70);
+  const introList = intro.items.filter(it => it.li && !priceLines.includes(it));
+  intro.items = intro.items.filter(it => !it.li && !priceLines.includes(it));
+  if (introList.length) sections.splice(1, 0, { head: 'Site Details', items: introList });
+  if (priceLines.length) {
+    let terms = sections.find(s => /term|pric|rate|rent/i.test(s.head));
+    if (!terms) sections.push(terms = { head: 'Rates & Terms', items: [] });
+    const price = t => t.match(/\$\s?[\d,]+/)?.[0];
+    for (const it of priceLines) if (!terms.items.some(x => price(x.text) === price(it.text))) terms.items.push({ li: true, text: it.text });
+  }
+  const bullets = [];
+  const description = sections.filter(s => s.items.length).map(s => {
+    const out = s.head ? [`${s.head.slice(0, 58)}:`] : [];
+    s.items.forEach((it, i) => {
+      // List items lose a lone closing full stop; paragraphs gain one if the owner left it off.
+      const text = it.li ? it.text.replace(/(?<![.!?].*)\.$/, '') : /[A-Za-z0-9)]$/.test(it.text) ? it.text + '.' : it.text;
+      if (it.li) bullets.push(text);
+      // A blank line before each paragraph (but not straight after the heading); list items stay together.
+      if (!it.li && i) out.push('');
+      else if (it.li && i && !s.items[i - 1].li) out.push('');
+      out.push(it.li ? `- ${text}` : text);
+    });
+    return out.join('\n');
+  }).join('\n\n');
+  return { description: description.slice(0, 5000), bullets };
+}
+// What the site offers, in consistent wording. `not` guards against "no sewer", "everything except internet".
+const AMENITIES = [
+  [/full[\s-]*hook[\s-]*ups?/i, 'Full hookups'],
+  [/\b50[\s-]*amp/i, '50-amp electric'],
+  [/\b30[\s-]*amp/i, '30-amp electric'],
+  [/\bwater\b/i, 'Water hookup', /\bno\s+water\b/i],
+  [/\b(?:sewer|septic)\b/i, 'Sewer hookup', /\bno\s+(?:sewer|septic)\b/i],
+  [/wi-?fi|internet|starlink/i, 'Wi-Fi / internet', /\b(?:no|except|not including|excluding)\s+(?:internet|wi-?fi)/i],
+  [/utilities (?:are )?included|all utilities|includes everything|electricity (?:is )?included|completely covers/i, 'Utilities included'],
+  [/trash|garbage/i, 'Trash service'],
+  [/laundry/i, 'Laundry'],
+  [/\bgated\b|keypad gate|security gate/i, 'Gated entry'],
+  [/security camera/i, 'Security cameras'],
+  [/fenced|fencing/i, 'Fenced'],
+  [/concrete\s*(?:parking\s*)?pad/i, 'Concrete pad'],
+  [/gravel/i, 'Gravel pad'],
+  [/carport|covered parking/i, 'Covered parking'],
+  [/big[\s-]*rigs?|rvs of all sizes|full-size rvs/i, 'Big-rig friendly'],
+  [/storage/i, 'Storage available'],
+  [/playground/i, 'Playground'],
+  [/\bpool\b/i, 'Pool'],
+  [/fishing/i, 'Fishing nearby'],
+  [/pets? (?:are )?(?:welcome|friendly|allowed)|pet-friendly|dogs? (?:are )?(?:welcome|allowed)|allow dogs/i, 'Pet friendly', /\bno\s+pets\b/i]
+];
+function scoutAmenities(all, j) {
+  const out = AMENITIES.filter(([re, , not]) => re.test(all) && !(not && not.test(all))).map(a => a[1]);
+  if (j.pet_friendly && !out.includes('Pet friendly') && !/\bno\s+pets\b/i.test(all)) out.push('Pet friendly');
+  if (j.has_pool && !out.includes('Pool')) out.push('Pool');
+  // "Full hookups" means water and sewer too, unless the ad says otherwise.
+  if (out.includes('Full hookups')) for (const [re, label, not] of AMENITIES.slice(3, 5)) if (!out.includes(label) && !not.test(all)) out.splice(out.indexOf('Full hookups') + 1, 0, label);
+  return out;
+}
+// Short facts for the highlights list under "About this site".
+function scoutHighlights(all, j) {
+  const acres = all.match(/(?<![\d/.])(\d+(?:\.\d+)?)[\s-]*acres?\b/i);
+  return [
+    clean(j.lot_size) && `Lot size ${clean(j.lot_size)}`,
+    acres && `Set on a ${acres[1]}-acre property`,
+    /private/i.test(all) && 'Private property setting',
+    /quiet|peaceful|secluded|serenity/i.test(all) && 'Quiet, peaceful setting',
+    /long[\s-]*term|extended stay|by the month|monthly|seasonal|annual/i.test(all) && 'Long-term stays welcome',
+    /snowbirds?/i.test(all) && 'Snowbirds welcome',
+    /adults only/i.test(all) && 'Adults only',
+    /pull[\s-]*thr(?:ough|u)/i.test(all) && 'Pull-through access',
+    /back[\s-]*in\b/i.test(all) && 'Back-in pad'
+  ].filter(Boolean);
+}
+// A clean listing name: no phone numbers, prices or shouting, and the town added when the ad title is generic.
+function scoutTitle(j, place) {
+  let t = clean(String(j.title || '').replace(EMOJI, ''));
+  if (CONTACT.test(t)) t = clean(t.replace(/[\s,;:–-]*(?:please\s+)?(?:call|text|email|e-mail|contact|message)\b.*$/i, '').replace(PHONE, ''));
+  t = clean(t.replace(/\s*\([^)]*\)/g, '').replace(/\s*[–-]\s*available\b.*$/i, '').replace(/\s*!+\s*$/, ''));
+  // "RV SPACE FOR LEASE! CURRENTLY 5 SPOTS AVAILABLE NOW" → keep the part before the sales pitch.
+  const cut = t.indexOf('!');
+  if (cut >= 10) t = t.slice(0, cut);
+  t = clean(t.replace(/[.!\s]+$/, ''));
+  if (t.length < 6 || /^\$?\s?[\d,.]+\s*(?:\/|per|a)?\s*(?:night|day|week|month)?$/i.test(t)) return `RV Site${place ? ' in ' + place : ''}`;
+  t = titleCase(mostlyCaps(t) ? t.toLowerCase() : t);
+  if (place && t.length <= 45 && j.city && !t.toLowerCase().includes(String(j.city).toLowerCase())) t += ` in ${place}`;
+  return t.slice(0, 120);
+}
+
 // RentScout keeps each listing's data as JSON next to its page: /homes/<slug>/listing.html → /homes/<slug>/listing.json
 const scoutSlug = u => u.pathname.match(/^\/homes\/([^/]+)(?:\/|$)/)?.[1] || '';
-const PHONE = /\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g;
 async function readScout(pageUrl) {
   const u = new URL(pageUrl), slug = scoutSlug(u);
   if (!slug) throw new ImportError('Open the listing in RentScout, choose “Open in new tab”, and paste that link (it ends in /listing.html).');
@@ -183,11 +312,10 @@ async function readScout(pageUrl) {
   let j;
   try { j = JSON.parse(file.buf.toString('utf8')); } catch { throw new ImportError('Couldn’t read that RentScout listing.'); }
   if (j.kind !== 'rv_lot') throw new ImportError('That RentScout listing is a house, not an RV lot. Only RV lots can be imported.');
-  // Owners often put their phone number or the price in the ad title; neither makes a good listing name.
   const place = [j.city, j.state].map(clean).filter(Boolean).join(', ');
-  let title = clean(j.title);
-  if (CONTACT.test(title)) title = clean(title.replace(/[\s,;:–-]*(?:please\s+)?(?:call|text|email|e-mail|contact|message)\b.*$/i, '').replace(PHONE, ''));
-  if (title.length < 6 || /^\$?\s?[\d,.]+\s*(?:\/|per|a)?\s*(?:night|day|week|month)?$/i.test(title)) title = `RV Site${place ? ' in ' + place : ''}`;
+  const title = scoutTitle(j, place);
+  const all = `${j.title || ''}\n${j.description || ''}`.replace(/[*_]{2,}/g, '');
+  const fullAddress = clean(j.full_address);
   const titleRate = /\$\s?[\d,]+(?:\.\d{2})?\s*(?:\/|per\s+|a\s+)\s*(?:night|day|week|month)/i.test(j.title || '') ? clean(j.title) : '';
   const period = /night|day/i.test(j.rent_period) ? 'night' : /week/i.test(j.rent_period) ? 'week' : 'month';
   // RentScout's own copies of the photos, falling back to the original links.
@@ -199,6 +327,9 @@ async function readScout(pageUrl) {
     priceText: [j.rent ? `$${j.rent}/${period}` : '', titleRate].filter(Boolean).join(' '),
     location: place, category: 'RV lot for rent',
     lotLength: num(j.lot_details?.Length), lotSize: clean(j.lot_size),
+    // The whole address as listed (street and ZIP when the ad gives them).
+    address: fullAddress && fullAddress !== place ? fullAddress : '',
+    formatted: formatAd(j.description, j.title), amenities: scoutAmenities(all, j), highlights: scoutHighlights(all, j),
     specs: {}
   };
 }
@@ -312,6 +443,21 @@ function toLot(f, notes) {
   const extras = [full && 'Full hookups', /wi-?fi|internet/i.test(all) && 'Wi-Fi', /concrete\s*pad/i.test(all) && 'Concrete pad', /patio/i.test(all) && 'Patio',
     /pool/i.test(all) && 'Pool access', /pet/i.test(all) && 'Pet friendly', /laundry/i.test(all) && 'Laundry', /gated/i.test(all) && 'Gated community'].filter(Boolean);
   notes.push('Saved as a standalone site. To add it to one of your campgrounds instead, choose the campground and enter a site number.');
+  // RentScout listings arrive already tidied: a sectioned description, amenities, highlights and the full address.
+  if (f.formatted) {
+    const am = f.amenities, has = a => am.includes(a);
+    if (f.formatted.bullets.some(b => /\$\s?\d/.test(b)) || /\$\s?\d/.test(f.formatted.description)) notes.push('The description includes the owner’s prices and terms. Make sure they match what you offer.');
+    return {
+      standalone: true, name: f.title.slice(0, 120), location: f.location || '', address: f.address || '', amenities: am,
+      code: '1', section: 'Private site',
+      site_type: /pull[\s-]*thr(?:ough|u)/i.test(all) ? 'Pull-through' : 'Back-in',
+      max_length: maxLen && maxLen >= 15 && maxLen <= 100 ? maxLen : f.lotLength >= 15 && f.lotLength <= 100 ? Math.round(f.lotLength) : 40,
+      amps: has50 && has30 ? '30/50' : has50 ? '50' : has30 ? '30' : '30/50',
+      water: full || has('Water hookup') ? 1 : 0, sewer: full && !/\bno\s+(?:sewer|septic)/i.test(all) || has('Sewer hookup') ? 1 : 0, wifi: has('Wi-Fi / internet') ? 1 : 0,
+      nightly_rate: r.nightly || null, weekly_rate: r.weekly || null, monthly_rate: r.monthly || null, min_nights: minN || 1,
+      status: 'active', description: f.formatted.description, features: f.highlights.slice(0, 16)
+    };
+  }
   return {
     standalone: true, name: tidyTitle(f.title).slice(0, 120), location: f.location || '',
     code: '1', section: /season/i.test(all) ? 'Seasonal' : /month|long[\s-]*term|extended/i.test(all) ? 'Extended Stay' : 'Standard',
@@ -419,7 +565,7 @@ export async function importListing({ target, url = '', text = '', photoUrl = ''
     draft.image_url = photos.length ? await saveMainPhoto(photos) : null;
   }
   if (!draft.image_url) notes.push(photos.length ? 'The photo couldn’t be downloaded. Upload one yourself.' : 'No photo was imported. Upload one, or paste a photo link.');
-  else if (facts.allPhotos) notes.push(`Imported ${draft.photos.length} of the listing’s ${photos.length} photos. The first one is the main photo.`);
+  else if (facts.allPhotos) notes.push(`Imported ${draft.photos.length} of the listing’s ${photos.length} photos${draft.photos.length < Math.min(photos.length, MAX_IMPORT_PHOTOS) ? ' (broken or thumbnail-size images are skipped)' : ''}. The first one is the main photo.`);
   else if (facts.photos.length > 1) notes.push(`Imported the main photo (the listing has ${facts.photos.length}).`);
   if (sourceUrl) {
     const dupe = await db.prepare(`SELECT id FROM ${TABLES[target]} WHERE source_url = ?`).get(sourceUrl);

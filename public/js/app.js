@@ -4,8 +4,25 @@
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const app = $('#app');
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  // Long descriptions keep their paragraphs (blank lines) and line breaks.
-  const paras = s => String(s ?? '').trim().split(/\n\s*\n/).map(p => `<p>${esc(p.trim()).replace(/\n/g, '<br>')}</p>`).join('');
+  // Long descriptions keep their paragraphs (blank lines) and line breaks. A short line ending in a colon
+  // ("Your site:") becomes a heading, and lines starting with "- " become a checklist.
+  const paras = s => {
+    const out = []; let list = [], para = [];
+    const flush = () => {
+      if (list.length) out.push(`<ul class="feature-list desc-list">${list.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`);
+      if (para.length) out.push(`<p>${para.map(esc).join('<br>')}</p>`);
+      list = []; para = [];
+    };
+    for (const raw of String(s ?? '').split('\n')) {
+      const line = raw.trim(), bullet = line.match(/^[-•]\s+(.+)/);
+      if (!line) flush();
+      else if (bullet) { if (para.length) flush(); list.push(bullet[1]); }
+      else if (line.length <= 60 && line.endsWith(':')) { flush(); out.push(`<h4 class="desc-head">${esc(line.slice(0, -1))}</h4>`); }
+      else { if (list.length) flush(); para.push(line); }
+    }
+    flush();
+    return out.join('');
+  };
   const money = n => '$' + Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
   const money2 = n => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const pad2 = n => String(n).padStart(2, '0');
@@ -780,7 +797,7 @@
             ${where ? `<p class="muted" style="font-size:1.05rem">${esc(where)}</p>` : ''}</div>
           <div class="spec-grid">${specs.map(([k, v]) => `<div class="spec"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('')}</div>
           <h3>About this site</h3>${paras(lot.description)}
-          ${lot.features?.length ? `<ul class="feature-list">${lot.features.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+          ${lot.features?.length ? `<h4 class="desc-head">Highlights</h4><ul class="feature-list">${lot.features.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
           ${camp.description ? `<h3>About ${esc(camp.name)}</h3>${paras(camp.description)}` : ''}
           ${amen.length ? `<h3>${standalone ? 'Amenities' : 'Campground amenities'}</h3><ul class="feature-list">${amen.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
           ${address ? `<p class="small muted">${esc(address)} · <a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}">Open in Maps</a></p>` : ''}
