@@ -580,7 +580,7 @@
     const title = row ? `Edit ${row[schema.title]}` : `Add ${schema.label.replace(/s$/, '').replace('Fleet', 'RV')}${imported ? ` · imported from ${imported.source}` : ''}`;
     const notes = imported ? `<div class="full alert alert-warn import-notes"><strong>Check before saving:</strong><ul>${imported.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>` : '';
     const m = modal(title, `<form id="edit" class="form-grid" novalidate><div class="full" id="eErr"></div>${notes}${schema.fields.map(f => fieldHtml(f, data[f.key])).join('')}</form>`,
-      `${row ? '<button class="btn btn-danger left" id="delBtn">Delete</button>' : ''}${row && INVITE[name] ? '<button class="btn btn-ghost" id="inviteBtn">Invite a guest</button>' : ''}<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="saveBtn">${row ? 'Save changes' : 'Create'}</button>`);
+      `${row ? '<button class="btn btn-danger left" id="delBtn">Delete</button>' : ''}${row && KIND[name] ? '<button class="btn btn-ghost" id="tiktokBtn">TikTok kit</button>' : ''}${row && INVITE[name] ? '<button class="btn btn-ghost" id="inviteBtn">Invite a guest</button>' : ''}<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="saveBtn">${row ? 'Save changes' : 'Create'}</button>`);
     const form = $('#edit', m.el);
     // RV sites: name, location, address and amenities only matter for standalone sites (no campground).
     const campSel = name === 'lots' && form.elements.campground_id;
@@ -659,6 +659,8 @@
         m.close(); toast(row ? 'Saved' : 'Created'); resource(name);
       } catch (e) { $('#eErr', m.el).innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; m.el.scrollTop = 0; }
     };
+    const tt = $('#tiktokBtn', m.el);
+    if (tt) tt.onclick = () => { m.close(); window.RFTikTok.open(name, row, { modal, esc, toast }); };
     const inv = $('#inviteBtn', m.el);
     if (inv) inv.onclick = () => { m.close(); inviteModal(name, row); };
     const del = $('#delBtn', m.el);
