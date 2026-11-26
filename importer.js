@@ -10,7 +10,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { parse } from 'node-html-parser';
-import { db } from './db.js';
+import { db, getSettings } from './db.js';
 import './public/js/regions.js';
 
 const R = globalThis.RFRegions;
@@ -29,12 +29,14 @@ function privateIp(ip) {
   if (v.startsWith('::ffff:')) return privateIp(v.slice(7));
   return v === '::' || v === '::1' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80');
 }
-// RentScout is the business's own listing library. It sits behind a login, kept in SCOUT_USER / SCOUT_PASSWORD.
+// RentScout is the business's own listing library. It sits behind a login, saved in Admin → Settings
+// (or in SCOUT_USER / SCOUT_PASSWORD).
 const scoutHost = () => (process.env.SCOUT_HOST || 'scout.automateedge.tech').toLowerCase();
 const isScout = u => u.protocol === 'https:' && u.hostname.toLowerCase() === scoutHost();
 function scoutAuth() {
-  const user = process.env.SCOUT_USER || '', pass = process.env.SCOUT_PASSWORD || '';
-  if (!user || !pass) throw new ImportError('RentScout needs a login. Add SCOUT_USER and SCOUT_PASSWORD to the site’s settings (.env file, or the Vercel project’s environment variables).');
+  const s = getSettings();
+  const user = s.scout_user || process.env.SCOUT_USER || '', pass = s.scout_password || process.env.SCOUT_PASSWORD || '';
+  if (!user || !pass) throw new ImportError('RentScout needs a login. Add your RentScout username and password under Settings → RentScout import, then try again.');
   return 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64');
 }
 async function safeFetch(url, { maxBytes, accept = 'text/html,*/*' }) {
@@ -51,7 +53,7 @@ async function safeFetch(url, { maxBytes, accept = 'text/html,*/*' }) {
     try {
       res = await fetch(u, { redirect: 'manual', headers: { 'User-Agent': BROWSER_UA, Accept: accept, 'Accept-Language': 'en-US,en;q=0.9', ...auth }, signal: AbortSignal.timeout(12000) });
     } catch { throw new ImportError(`Couldn’t reach ${u.hostname}. Check the link and try again.`); }
-    if (res.status === 401 && isScout(u)) throw new ImportError('RentScout didn’t accept the saved login. Check SCOUT_USER and SCOUT_PASSWORD.');
+    if (res.status === 401 && isScout(u)) throw new ImportError('RentScout didn’t accept the saved login. Check the username and password under Settings → RentScout import.');
     const next = res.headers.get('location');
     if (res.status >= 300 && res.status < 400 && next) { url = new URL(next, u).href; continue; }
     if (res.headers.get('cf-mitigated') || ([403, 429, 503].includes(res.status) && /cloudflare/i.test(res.headers.get('server') || '')))

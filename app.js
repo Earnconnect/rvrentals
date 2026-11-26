@@ -325,7 +325,7 @@ const api = express.Router();
 
 // Settings the website may see. The business no longer takes calls, so no phone number is ever published.
 function publicSettings() {
-  const { notify_email, google_site_verification, phone, ...pub } = getSettings();
+  const { notify_email, google_site_verification, phone, scout_user, scout_password, ...pub } = getSettings();
   pub.locations = (pub.locations || []).map(({ phone, ...l }) => l);
   return { ...pub, payments_enabled: Boolean(STRIPE_KEY) };
 }
@@ -1131,7 +1131,9 @@ admin.delete('/chats/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
-admin.get('/settings', async (req, res) => res.json(getSettings()));
+// The saved RentScout password never goes back to the browser; the form only learns whether one is saved.
+const adminSettings = () => { const { scout_password, ...s } = getSettings(); return { ...s, scout_password: '', scout_password_set: Boolean(scout_password || process.env.SCOUT_PASSWORD) }; };
+admin.get('/settings', async (req, res) => res.json(adminSettings()));
 admin.put('/settings', async (req, res) => {
   const body = req.body || {};
   for (const key of Object.keys(DEFAULT_SETTINGS)) {
@@ -1161,10 +1163,13 @@ admin.put('/settings', async (req, res) => {
     }
     if (key === 'support_email') { v = str(v, 160).toLowerCase(); if (v && !EMAIL_RE.test(v)) throw new HttpError(400, 'Support email is not a valid address.'); }
     if (key === 'notify_email') { v = str(v, 160).toLowerCase(); if (v && !EMAIL_RE.test(v)) throw new HttpError(400, 'Staff notification email is not a valid address.'); }
+    // RentScout login: a blank password keeps the saved one; clearing the username removes both.
+    if (key === 'scout_user') { v = str(v, 100); if (!v) await setSetting('scout_password', ''); }
+    if (key === 'scout_password') { v = str(v, 200); if (!v || ('scout_user' in body && !str(body.scout_user))) continue; }
     if (typeof v === 'string') v = str(v, 5000);
     await setSetting(key, v);
   }
-  res.json(getSettings());
+  res.json(adminSettings());
 });
 admin.post('/password', async (req, res) => {
   const user = await db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);

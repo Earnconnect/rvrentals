@@ -740,6 +740,13 @@
         <div class="field full"><label>Staff notification email</label><input name="notify_email" type="email" placeholder="${esc(s.email)}" value="${esc(s.notify_email || '')}">
           <p class="small muted" style="margin:.35rem 0 0">New bookings, guest cancellations, inquiries, contact messages and chats that arrive while you’re away are sent here. Leave blank to use the business email.</p></div>
       </div><div id="emailStatus"><p class="small muted">Loading email status…</p></div></div>
+      <div class="panel" id="scoutPanel"><h3>RentScout import</h3>
+        <p class="small muted" style="margin-top:-.25rem">The login for your RentScout library (scout.automateedge.tech). With it saved, you can import RV lots under <strong>RV Sites → Import from a link</strong>. It is only ever sent to RentScout.</p>
+        <div class="form-grid">
+          <div class="field"><label for="scout_user">RentScout username</label><input id="scout_user" name="scout_user" autocomplete="off" value="${esc(s.scout_user || '')}"></div>
+          <div class="field"><label for="scout_password">RentScout password</label><input id="scout_password" name="scout_password" type="password" autocomplete="new-password" placeholder="${s.scout_password_set ? 'Saved. Leave blank to keep it' : 'Enter the password'}">
+            <p class="small muted" style="margin:.35rem 0 0">${s.scout_password_set ? 'A password is saved. Type a new one to replace it, or clear the username to remove the login.' : 'No password saved yet.'}</p></div>
+        </div></div>
       <div class="panel" id="seoPanel"><h3>Search engines (SEO)</h3>
         <p class="small muted" style="margin-top:-.25rem">Every rental, campground, RV site and listing automatically gets its own Google title, description and structured data. Here you can fine-tune the home page and connect Google Search Console.</p>
         <div class="form-grid">
