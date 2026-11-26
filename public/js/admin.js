@@ -441,7 +441,7 @@
   // Which sites each list imports from. Sites that block automatic access (like RVezy) use "Paste text".
   const IMPORTABLE = {
     rvs: { label: 'RV', from: 'an RV n’ GO listing', example: 'https://www.rvngo.com/rv-rentals/…' },
-    lots: { label: 'RV site', from: 'an RVProperty ad', example: 'https://rvproperty.com/ad/…' },
+    lots: { label: 'RV site', from: 'a RentScout listing or an RVProperty ad', example: 'https://scout.automateedge.tech/homes/…/listing.html' },
     sales: { label: 'listing', from: 'an RVProperty ad', example: 'https://rvproperty.com/ad/…' }
   };
   function importModal(name) {

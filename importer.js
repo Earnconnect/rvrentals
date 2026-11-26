@@ -2,6 +2,7 @@
 // Staff always review the draft before saving, so nothing imported goes live on its own.
 //   RV n' GO (rvngo.com)       → RV Fleet       (rental listings)
 //   RVProperty (rvproperty.com) → RV Sites / Pads (sites for rent) or Sales Listings (lots for sale)
+//   RentScout (your own scout site, behind a login) → RV Sites / Pads, with all of the listing's photos
 //   Any other page              → read from its standard share tags and structured data
 //   Pasted text                 → for sites that block automatic access, such as RVezy
 // Seller contact details are never imported.
@@ -28,6 +29,14 @@ function privateIp(ip) {
   if (v.startsWith('::ffff:')) return privateIp(v.slice(7));
   return v === '::' || v === '::1' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe80');
 }
+// RentScout is the business's own listing library. It sits behind a login, kept in SCOUT_USER / SCOUT_PASSWORD.
+const scoutHost = () => (process.env.SCOUT_HOST || 'scout.automateedge.tech').toLowerCase();
+const isScout = u => u.protocol === 'https:' && u.hostname.toLowerCase() === scoutHost();
+function scoutAuth() {
+  const user = process.env.SCOUT_USER || '', pass = process.env.SCOUT_PASSWORD || '';
+  if (!user || !pass) throw new ImportError('RentScout needs a login. Add SCOUT_USER and SCOUT_PASSWORD to the site’s settings (.env file, or the Vercel project’s environment variables).');
+  return 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64');
+}
 async function safeFetch(url, { maxBytes, accept = 'text/html,*/*' }) {
   for (let hop = 0; hop < 5; hop++) {
     let u;
@@ -36,10 +45,13 @@ async function safeFetch(url, { maxBytes, accept = 'text/html,*/*' }) {
     const addrs = await dns.lookup(u.hostname, { all: true }).catch(() => []);
     if (!addrs.length) throw new ImportError(`Couldn’t find the website ${u.hostname}.`);
     if (addrs.some(a => privateIp(a.address))) throw new ImportError('That address can’t be imported.');
+    // The RentScout login is only ever sent to RentScout itself, over https.
+    const auth = isScout(u) ? { Authorization: scoutAuth() } : {};
     let res;
     try {
-      res = await fetch(u, { redirect: 'manual', headers: { 'User-Agent': BROWSER_UA, Accept: accept, 'Accept-Language': 'en-US,en;q=0.9' }, signal: AbortSignal.timeout(12000) });
+      res = await fetch(u, { redirect: 'manual', headers: { 'User-Agent': BROWSER_UA, Accept: accept, 'Accept-Language': 'en-US,en;q=0.9', ...auth }, signal: AbortSignal.timeout(12000) });
     } catch { throw new ImportError(`Couldn’t reach ${u.hostname}. Check the link and try again.`); }
+    if (res.status === 401 && isScout(u)) throw new ImportError('RentScout didn’t accept the saved login. Check SCOUT_USER and SCOUT_PASSWORD.');
     const next = res.headers.get('location');
     if (res.status >= 300 && res.status < 400 && next) { url = new URL(next, u).href; continue; }
     if (res.headers.get('cf-mitigated') || ([403, 429, 503].includes(res.status) && /cloudflare/i.test(res.headers.get('server') || '')))
@@ -158,6 +170,36 @@ function readRvngo(root) {
     specs
   };
 }
+// RentScout keeps each listing's data as JSON next to its page: /homes/<slug>/listing.html → /homes/<slug>/listing.json
+const scoutSlug = u => u.pathname.match(/^\/homes\/([^/]+)(?:\/|$)/)?.[1] || '';
+const PHONE = /\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g;
+async function readScout(pageUrl) {
+  const u = new URL(pageUrl), slug = scoutSlug(u);
+  if (!slug) throw new ImportError('Open the listing in RentScout, choose “Open in new tab”, and paste that link (it ends in /listing.html).');
+  const base = `${u.origin}/homes/${slug}/`;
+  const file = await safeFetch(base + 'listing.json', { maxBytes: 2 * 1024 * 1024, accept: 'application/json' });
+  let j;
+  try { j = JSON.parse(file.buf.toString('utf8')); } catch { throw new ImportError('Couldn’t read that RentScout listing.'); }
+  if (j.kind !== 'rv_lot') throw new ImportError('That RentScout listing is a house, not an RV lot. Only RV lots can be imported.');
+  // Owners often put their phone number or the price in the ad title; neither makes a good listing name.
+  const place = [j.city, j.state].map(clean).filter(Boolean).join(', ');
+  let title = clean(j.title);
+  if (CONTACT.test(title)) title = clean(title.replace(/[\s,;:–-]*(?:please\s+)?(?:call|text|email|e-mail|contact|message)\b.*$/i, '').replace(PHONE, ''));
+  if (title.length < 6 || /^\$?\s?[\d,.]+\s*(?:\/|per|a)?\s*(?:night|day|week|month)?$/i.test(title)) title = `RV Site${place ? ' in ' + place : ''}`;
+  const titleRate = /\$\s?[\d,]+(?:\.\d{2})?\s*(?:\/|per\s+|a\s+)\s*(?:night|day|week|month)/i.test(j.title || '') ? clean(j.title) : '';
+  const period = /night|day/i.test(j.rent_period) ? 'night' : /week/i.test(j.rent_period) ? 'week' : 'month';
+  // RentScout's own copies of the photos, falling back to the original links.
+  const files = [].concat(j.photo_files || []).filter(f => /^photos\/[\w.-]+$/.test(f)).map(f => base + f);
+  return {
+    source: 'RentScout', title, text: String(j.description || ''),
+    photos: files.length ? files : [].concat(j.photos || []).filter(Boolean),
+    allPhotos: true,
+    priceText: [j.rent ? `$${j.rent}/${period}` : '', titleRate].filter(Boolean).join(' '),
+    location: place, category: 'RV lot for rent',
+    lotLength: num(j.lot_details?.Length), lotSize: clean(j.lot_size),
+    specs: {}
+  };
+}
 // Any other page: schema.org data first, then share tags, then the page's main text.
 function readGeneric(root) {
   const ld = [];
@@ -272,11 +314,11 @@ function toLot(f, notes) {
     standalone: true, name: tidyTitle(f.title).slice(0, 120), location: f.location || '',
     code: '1', section: /season/i.test(all) ? 'Seasonal' : /month|long[\s-]*term|extended/i.test(all) ? 'Extended Stay' : 'Standard',
     site_type: /pull[\s-]*thr(?:ough|u)/i.test(all) ? 'Pull-through' : 'Back-in',
-    max_length: maxLen && maxLen >= 15 && maxLen <= 100 ? maxLen : 40,
+    max_length: maxLen && maxLen >= 15 && maxLen <= 100 ? maxLen : f.lotLength >= 15 && f.lotLength <= 100 ? Math.round(f.lotLength) : 40,
     amps: has50 && has30 ? '30/50' : has50 ? '50' : has30 ? '30' : '30/50',
-    water: full || /water/i.test(all) ? 1 : 0, sewer: full || /sewer/i.test(all) ? 1 : 0, wifi: /wi-?fi|internet/i.test(all) ? 1 : 0,
+    water: full || /water/i.test(all) ? 1 : 0, sewer: !/\bno\s+(?:sewer|septic)/i.test(all) && (full || /sewer|septic/i.test(all)) ? 1 : 0, wifi: /wi-?fi|internet/i.test(all) ? 1 : 0,
     nightly_rate: r.nightly || null, weekly_rate: r.weekly || null, monthly_rate: r.monthly || null, min_nights: minN || 1,
-    status: 'active', description, features: [...new Set([...extras, ...features])].slice(0, 16)
+    status: 'active', description, features: [...new Set([...extras, f.lotSize && `Lot size ${f.lotSize}`, ...features].filter(Boolean))].slice(0, 16)
   };
 }
 
@@ -312,19 +354,29 @@ function toSale(f, notes) {
 
 // ---------- photos ----------
 const IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
-// Copies the first photo that downloads into our own photo storage, so the listing never depends on the other site.
-async function savePhoto(urls) {
-  for (const url of urls.slice(0, 3)) {
-    try {
-      const img = await safeFetch(url, { maxBytes: 4 * 1024 * 1024, accept: 'image/*' });
-      const type = img.type.split(';')[0].trim().toLowerCase();
-      if (!IMAGE_TYPES[type] || img.buf.length < 2000) continue;
-      const name = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${IMAGE_TYPES[type]}`;
-      await db.prepare('INSERT INTO uploads (name, type, data) VALUES (?, ?, ?)').run(name, type, img.buf);
-      return `/uploads/${name}`;
-    } catch {}
-  }
+// Copies a photo into our own photo storage, so the listing never depends on the other site.
+async function savePhoto(url) {
+  try {
+    const img = await safeFetch(url, { maxBytes: 4 * 1024 * 1024, accept: 'image/*' });
+    const type = img.type.split(';')[0].trim().toLowerCase();
+    if (!IMAGE_TYPES[type] || img.buf.length < 2000) return null;
+    const name = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${IMAGE_TYPES[type]}`;
+    await db.prepare('INSERT INTO uploads (name, type, data) VALUES (?, ?, ?)').run(name, type, img.buf);
+    return `/uploads/${name}`;
+  } catch { return null; }
+}
+// The first photo that downloads (out of the first three) becomes the main photo.
+async function saveMainPhoto(urls) {
+  for (const url of urls.slice(0, 3)) { const saved = await savePhoto(url); if (saved) return saved; }
   return null;
+}
+// Every photo, in the listing's order, downloaded a few at a time.
+const MAX_IMPORT_PHOTOS = 12;
+async function saveAllPhotos(urls) {
+  const out = [];
+  urls = urls.slice(0, MAX_IMPORT_PHOTOS);
+  for (let i = 0; i < urls.length; i += 4) out.push(...await Promise.all(urls.slice(i, i + 4).map(savePhoto)));
+  return out.filter(Boolean);
 }
 
 // ---------- entry point ----------
@@ -333,7 +385,13 @@ const TABLES = { rvs: 'rvs', lots: 'lots', sales: 'sales' };
 export async function importListing({ target, url = '', text = '', photoUrl = '' }) {
   if (!TARGETS[target]) throw new ImportError('Choose where to import the listing.');
   let facts, sourceUrl = '';
-  if (url) {
+  let scoutUrl = null;
+  try { const u = new URL(url); if (u.hostname.toLowerCase() === scoutHost()) { u.protocol = 'https:'; scoutUrl = u; } } catch {}
+  if (scoutUrl) {
+    if (target !== 'lots') throw new ImportError('RentScout listings are RV lots for rent. Import them under RV Sites / Pads.');
+    facts = await readScout(scoutUrl.href);
+    sourceUrl = `${scoutUrl.origin}/homes/${scoutSlug(scoutUrl)}/listing.html`;
+  } else if (url) {
     const page = await safeFetch(url, { maxBytes: 3 * 1024 * 1024 });
     if (!/html/i.test(page.type)) throw new ImportError('That link isn’t a web page.');
     const host = new URL(page.url).hostname.replace(/^www\./, '');
@@ -352,8 +410,14 @@ export async function importListing({ target, url = '', text = '', photoUrl = ''
   const draft = TARGETS[target](facts, notes);
   if (sourceUrl) draft.source_url = sourceUrl;
   const photos = [photoUrl, ...facts.photos].filter(Boolean).map(p => new URL(p, sourceUrl || undefined).href);
-  draft.image_url = photos.length ? await savePhoto(photos) : null;
+  if (facts.allPhotos) {
+    draft.photos = await saveAllPhotos(photos);
+    draft.image_url = draft.photos[0] || null;
+  } else {
+    draft.image_url = photos.length ? await saveMainPhoto(photos) : null;
+  }
   if (!draft.image_url) notes.push(photos.length ? 'The photo couldn’t be downloaded. Upload one yourself.' : 'No photo was imported. Upload one, or paste a photo link.');
+  else if (facts.allPhotos) notes.push(`Imported ${draft.photos.length} of the listing’s ${photos.length} photos. The first one is the main photo.`);
   else if (facts.photos.length > 1) notes.push(`Imported the main photo (the listing has ${facts.photos.length}).`);
   if (sourceUrl) {
     const dupe = await db.prepare(`SELECT id FROM ${TABLES[target]} WHERE source_url = ?`).get(sourceUrl);
