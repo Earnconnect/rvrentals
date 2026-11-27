@@ -1,12 +1,18 @@
-// TikTok kit: turns a listing into ready-to-post vertical slides (1080×1920, TikTok's photo-post format) plus a
-// caption and hashtags. Everything is made in the browser from the listing's photos; nothing is posted automatically.
+// Social kit: turns a listing into ready-to-post slides plus a caption and hashtags, for TikTok (1080×1920 photo
+// post) or Facebook (1080×1350 feed post). Everything is made in the browser from the listing's photos; nothing is
+// posted automatically.
 (function () {
-  const W = 1080, H = 1920;
-  const C = { palm: '#0E3B36', sun: '#E4572E', gold: '#F7A55B' };
+  // Slide formats. TikTok covers the bottom of a post with the caption and the right edge with its buttons, so text
+  // stays clear of both. Facebook shows the whole picture (4:5 fills the most space in the feed).
+  const FORMATS = {
+    tiktok: { name: 'TikTok', w: 1080, h: 1920, safe: { left: 84, right: 190, bottom: 440 }, brandY: 120, closeTop: 420, where: 'Link in bio' },
+    facebook: { name: 'Facebook', w: 1080, h: 1350, safe: { left: 84, right: 84, bottom: 110 }, brandY: 70, closeTop: 110, where: 'Link in the post' }
+  };
+  let F, W, H, SAFE, TEXT_W;
+  const useFormat = key => { F = FORMATS[key] || FORMATS.tiktok; W = F.w; H = F.h; SAFE = F.safe; TEXT_W = W - SAFE.left - SAFE.right; };
+  useFormat('tiktok');
+  const C ={ palm: '#0E3B36', sun: '#E4572E', gold: '#F7A55B' };
   const SANS = "'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif", SERIF = "'Fraunces', Georgia, serif";
-  // TikTok covers the bottom of a post with the caption and the right edge with its buttons, so text stays clear of both.
-  const SAFE = { left: 84, right: 190, bottom: 440 };
-  const TEXT_W = W - SAFE.left - SAFE.right;
   const MAX_PHOTOS = 7;
   const KIND = { rvs: 'rv', lots: 'lot', sales: 'sale', campgrounds: 'camp' };
   const money = n => '$' + Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
@@ -54,11 +60,14 @@
     };
   }
 
-  function caption(info, rate, host) {
+  // TikTok captions can't hold a clickable link, so they point to the bio and lean on hashtags. Facebook posts carry
+  // the listing's link and only a few hashtags.
+  function caption(info, rate, host, platform = 'tiktok') {
+    const facebook = platform === 'facebook';
     const R = window.RFRegions, m = info.place.match(/^(.*?),\s*([A-Z]{2})\b/);
     const squash = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     const where = m ? [squash(m[1]) + m[2].toLowerCase(), squash(R?.STATES?.[m[2]]), squash(R?.STATES?.[m[2]]) && squash(R.STATES[m[2]]) + 'rv'] : [];
-    const tags = uniq([...info.tags.slice(0, 5), ...where, ...info.tags.slice(5), /pet/i.test(info.points.join(' ')) && 'petfriendly']).slice(0, 12);
+    const tags = uniq([...info.tags.slice(0, facebook ? 2 : 5), ...where, ...info.tags.slice(5), /pet/i.test(info.points.join(' ')) && 'petfriendly']).slice(0, facebook ? 5 : 12);
     const prices = info.rates.map(r => `${r.lead ? r.lead + ' ' : ''}${r.big}${r.small ? r.small.replace('/ ', '/') : ''}`);
     if (rate) { const lead = `${rate.lead ? rate.lead + ' ' : ''}${rate.big}${rate.small ? rate.small.replace('/ ', '/') : ''}`; prices.sort((a, b) => (b === lead) - (a === lead)); }
     return [
@@ -68,7 +77,7 @@
       '',
       ...info.points.slice(0, 6).map(p => `✅ ${p}`),
       '',
-      `Book online at ${host} (link in bio)`,
+      facebook ? `${info.path.startsWith('/sales') ? 'See the full listing' : 'See photos and book online'} 👉 ${location.protocol}//${location.host}${info.path}` : `Book online at ${host} (link in bio)`,
       '',
       tags.map(t => '#' + t).join(' ')
     ].filter(l => l !== null).filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
@@ -115,8 +124,8 @@
   const text = (ctx, s, x, y, font, color = '#fff', align = 'left') => { ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = 'top'; ctx.fillText(s, x, y); };
   const softShadow = (ctx, on) => { ctx.shadowColor = on ? 'rgba(0,0,0,.45)' : 'transparent'; ctx.shadowBlur = on ? 18 : 0; ctx.shadowOffsetY = on ? 2 : 0; };
   function brand(ctx, logo) {
-    shade(ctx, 0, 420, 0.6, 0);
-    if (logo) ctx.drawImage(logo, SAFE.left, 120, 396, 88);
+    shade(ctx, 0, F.brandY + 300, 0.6, 0);
+    if (logo) ctx.drawImage(logo, SAFE.left, F.brandY, 396, 88);
   }
   function priceLine(ctx, rate, x, y, align = 'left') {
     softShadow(ctx, true);
@@ -138,7 +147,7 @@
   function coverSlide(ctx, info, rate, photo, logo) {
     cover(ctx, photo);
     brand(ctx, logo);
-    shade(ctx, 620, H, 0, 0.92);
+    shade(ctx, Math.round(H * 0.32), H, 0, 0.92);
     ctx.font = `600 92px ${SERIF}`;
     let size = 92, lines = wrap(ctx, info.title, TEXT_W, 9);
     if (lines.length > 3) { size = 72; ctx.font = `600 ${size}px ${SERIF}`; lines = wrap(ctx, info.title, TEXT_W, 4); }
@@ -169,7 +178,7 @@
     if (dim) { ctx.fillStyle = 'rgba(6,22,20,.45)'; ctx.fillRect(0, 0, W, H); }
     brand(ctx, logo);
     if (!points.length) return;
-    shade(ctx, 760, H, 0, 0.9);
+    shade(ctx, Math.round(H * 0.4), H, 0, 0.9);
     ctx.font = `700 56px ${SANS}`;
     const rows = points.map(p => wrap(ctx, p, TEXT_W - 96, 2));
     const total = rows.reduce((n, r) => n + r.length * 68 + 34, 0) - 34;
@@ -190,7 +199,7 @@
     cover(ctx, photo);
     ctx.fillStyle = 'rgba(14,59,54,.88)'; ctx.fillRect(0, 0, W, H);
     const cx = W / 2, maxW = 820;
-    let y = 420;
+    let y = F.closeTop;
     if (mark) { ctx.save(); roundRect(ctx, cx - 110, y, 220, 220, 52); ctx.clip(); ctx.drawImage(mark, cx - 110, y, 220, 220); ctx.restore(); }
     y += 220 + 70;
     text(ctx, info.label.toUpperCase(), cx, y, `800 32px ${SANS}`, C.gold, 'center');
@@ -199,7 +208,7 @@
     for (const l of wrap(ctx, info.status === 'sale' ? 'See it online' : 'Book it online', maxW, 2)) { text(ctx, l, cx, y, `600 104px ${SERIF}`, '#fff', 'center'); y += 116; }
     y += 20;
     ctx.font = `500 46px ${SANS}`;
-    for (const l of wrap(ctx, info.title, maxW, 3)) { text(ctx, l, cx, y, `500 46px ${SANS}`, 'rgba(255,255,255,.88)', 'center'); y += 60; }
+    for (const l of wrap(ctx, info.title, maxW, H < 1600 ? 2 : 3)) { text(ctx, l, cx, y, `500 46px ${SANS}`, 'rgba(255,255,255,.88)', 'center'); y += 60; }
     if (rate) { y += 36; y += priceLine(ctx, rate, cx, y, 'center'); }
     y += 60;
     ctx.font = `800 50px ${SANS}`;
@@ -207,7 +216,7 @@
     ctx.fillStyle = '#fff'; roundRect(ctx, cx - pw / 2, y, pw, 112, 56); ctx.fill();
     text(ctx, host, cx, y + 30, `800 50px ${SANS}`, C.palm, 'center');
     y += 112 + 34;
-    text(ctx, 'Link in bio', cx, y, `600 38px ${SANS}`, 'rgba(255,255,255,.8)', 'center');
+    text(ctx, F.where, cx, y, `600 38px ${SANS}`, 'rgba(255,255,255,.8)', 'center');
   }
 
   // Draws every slide and returns them as JPEG files.
@@ -235,26 +244,41 @@
   async function open(name, row, { modal, esc, toast }) {
     const info = describe(name, row);
     const host = location.host.replace(/^www\./, '');
-    const slug = 'tiktok-' + (String(info.title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'listing');
+    const base = String(info.title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'listing';
+    const listingUrl = `${location.protocol}//${location.host}${info.path}`;
     const gal = window.RFArt.gallery(KIND[name], row);
     const stock = gal.representative;
     // A campground or site without its own photos gets its main stock photo only.
     const urls = (stock ? gal.photos.slice(0, name === 'campgrounds' ? 1 : 4) : gal.photos).slice(0, MAX_PHOTOS).map(p => p.url);
-    const m = modal('TikTok kit', `
+    const m = modal('Social media kit', `
+      <div class="tabs" style="margin:0 0 1rem"><button type="button" class="active" data-platform="tiktok">TikTok</button><button type="button" data-platform="facebook">Facebook</button></div>
       <div id="ttErr"></div>
       ${stock ? '<div class="alert alert-warn" style="margin-top:0">This listing has no photos of its own, so the slides use stock photos. Add real photos first for a post that shows the actual place.</div>' : ''}
-      <p class="small muted" style="margin-top:0">Vertical slides and a caption for a TikTok photo post, made from this listing. Nothing is posted for you.</p>
+      <p class="small muted" style="margin-top:0" id="ttIntro"></p>
       ${info.rates.length > 1 ? `<div class="field" style="max-width:260px"><label for="ttRate">Price shown on the slides</label><select id="ttRate">${info.rates.map((r, i) => `<option value="${i}">${esc(`${r.big} ${r.small}`)}</option>`).join('')}</select></div>` : ''}
       <div class="tt-strip" id="ttStrip"><div class="loading" style="padding:2rem 0"><div class="spinner"></div>Making your slides…</div></div>
       <div class="field" style="margin-top:1rem"><label for="ttCap">Caption and hashtags (edit as you like)</label><textarea id="ttCap" style="min-height:210px"></textarea></div>
-      <ol class="small muted tt-steps"><li>Tap <strong>Share to TikTok</strong> and choose TikTok (the caption is copied for you).</li><li>In TikTok, paste the caption, pick a sound and post.</li><li>On a computer, use <strong>Download slides</strong> and upload them at tiktok.com.</li></ol>`,
-      '<button class="btn btn-ghost left" data-close>Close</button><button class="btn btn-ghost" id="ttCopy">Copy caption</button><button class="btn btn-ghost" id="ttDown" disabled>Download slides</button><button class="btn btn-primary" id="ttShare" disabled>Share to TikTok</button>');
+      <ol class="small muted tt-steps" id="ttSteps"></ol>`,
+      '<button class="btn btn-ghost left" data-close>Close</button><button class="btn btn-ghost" id="ttCopy">Copy caption</button><button class="btn btn-ghost hidden" id="ttLink">Share the link instead</button><button class="btn btn-ghost" id="ttDown" disabled>Download slides</button><button class="btn btn-primary" id="ttShare" disabled>Share</button>');
+    const TEXTS = {
+      tiktok: {
+        intro: 'Vertical slides and a caption for a TikTok photo post, made from this listing. Nothing is posted for you.',
+        steps: ['Tap <strong>Share to TikTok</strong> and choose TikTok (the caption is copied for you).', 'In TikTok, paste the caption, pick a sound and post.', 'On a computer, use <strong>Download slides</strong> and upload them at tiktok.com.']
+      },
+      facebook: {
+        intro: 'Feed-size slides and a caption with the listing’s link, for your Facebook page, a group or Marketplace. Nothing is posted for you.',
+        steps: ['Tap <strong>Share to Facebook</strong> and choose Facebook (the caption is copied for you).', 'In Facebook, paste the caption and post.', 'On a computer, use <strong>Download slides</strong>, start a new post, add the photos and paste the caption.', '<strong>Share the link instead</strong> makes a simple link post that shows the listing’s main photo.']
+      }
+    };
     const $ = s => m.el.querySelector(s);
     const cap = $('#ttCap'), strip = $('#ttStrip'), rateSel = $('#ttRate');
     const rateNow = () => info.rates[rateSel ? Number(rateSel.value) : 0] || null;
-    cap.value = caption(info, rateNow(), host);
-    let files = [], previews = [], capEdited = false;
-    cap.oninput = () => { capEdited = true; };
+    // Each platform keeps its own caption, so edits to one aren't lost when you look at the other.
+    let platform = 'tiktok', files = [], previews = [], drawing = 0;
+    const captions = {}, edited = {};
+    const freshCaption = () => { if (!edited[platform]) captions[platform] = caption(info, rateNow(), host, platform); cap.value = captions[platform]; };
+    cap.oninput = () => { edited[platform] = true; captions[platform] = cap.value; };
+    freshCaption();
     const copyCaption = async quiet => {
       try { await navigator.clipboard.writeText(cap.value); if (!quiet) toast('Caption copied'); return true; }
       catch { cap.select(); if (!quiet) toast('Select the caption and copy it.', true); return false; }
@@ -267,23 +291,45 @@
     if (urls.length && !images.length) $('#ttErr').innerHTML = '<div class="alert alert-warn">This listing’s photos are links to another website that doesn’t allow copying, so the slides have no photos. Upload the photos to the listing instead.</div>';
 
     const render = async () => {
+      const turn = ++drawing, fmt = FORMATS[platform];
       $('#ttDown').disabled = $('#ttShare').disabled = true;
+      $('#ttShare').textContent = `Share to ${fmt.name}`;
+      $('#ttIntro').textContent = TEXTS[platform].intro;
+      $('#ttSteps').innerHTML = TEXTS[platform].steps.map(t => `<li>${t}</li>`).join('');
+      $('#ttLink').classList.toggle('hidden', platform !== 'facebook');
+      strip.style.setProperty('--tt-ratio', `${fmt.w} / ${fmt.h}`);
+      let made;
       try {
-        files = await buildSlides(info, rateNow(), images, { logo, mark }, host, slug);
+        useFormat(platform);
+        made = await buildSlides(info, rateNow(), images, { logo, mark }, host, `${platform}-${base}`);
       } catch (e) {
         strip.innerHTML = `<div class="alert alert-error">${esc(/insecure|tainted/i.test(e.message) ? 'One of this listing’s photos can’t be used because it is a link to another website. Upload the photos to the listing instead.' : e.message)}</div>`;
         return;
       }
+      // A newer request (the other tab, or another price) started while these were being drawn.
+      if (turn !== drawing) return;
+      files = made;
       previews.forEach(u => URL.revokeObjectURL(u));
       previews = files.map(f => URL.createObjectURL(f));
       strip.innerHTML = previews.map((u, i) => `<a href="${u}" download="${esc(files[i].name)}" title="Save slide ${i + 1}"><img src="${u}" alt="Slide ${i + 1}"><span>${i + 1}</span></a>`).join('');
       $('#ttDown').disabled = false;
       const canShare = Boolean(navigator.canShare && navigator.canShare({ files }));
       $('#ttShare').disabled = !canShare;
-      $('#ttShare').title = canShare ? '' : 'Sharing isn’t available in this browser. Use Download slides instead.';
-      if (!canShare) $('#ttShare').classList.add('hidden');
+      $('#ttShare').classList.toggle('hidden', !canShare);
     };
-    if (rateSel) rateSel.onchange = () => { if (!capEdited) cap.value = caption(info, rateNow(), host); render(); };
+    m.el.querySelectorAll('[data-platform]').forEach(b => b.onclick = () => {
+      if (b.dataset.platform === platform) return;
+      platform = b.dataset.platform;
+      m.el.querySelectorAll('[data-platform]').forEach(x => x.classList.toggle('active', x === b));
+      freshCaption(); render();
+    });
+    if (rateSel) rateSel.onchange = () => { freshCaption(); render(); };
+    // A plain link post: Facebook builds the preview from the listing page's own photo and title.
+    $('#ttLink').onclick = async () => {
+      await copyCaption(true);
+      window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(listingUrl)}`, '_blank', 'noopener');
+      toast('Caption copied. Paste it into the Facebook post.');
+    };
     $('#ttDown').onclick = async () => {
       for (const [i, f] of files.entries()) {
         const a = document.createElement('a');
@@ -295,7 +341,7 @@
     };
     $('#ttShare').onclick = async () => {
       await copyCaption(true);
-      try { await navigator.share({ files }); toast('Caption copied. Paste it in TikTok.'); }
+      try { await navigator.share({ files }); toast(`Caption copied. Paste it in ${FORMATS[platform].name}.`); }
       catch (e) { if (e.name !== 'AbortError') toast('Sharing didn’t work here. Use Download slides instead.', true); }
     };
     await render();
