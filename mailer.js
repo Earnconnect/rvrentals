@@ -3,6 +3,7 @@
 // Templates use tables and inline styles because that is what email apps reliably render. Photos are the same
 // ones the website shows, loaded from BASE_URL, so they only appear when BASE_URL is the public site address.
 import { db, getSettings } from './db.js';
+import { leasePdf, leaseDue, leaseTitle } from './lease.js';
 import './public/js/art.js';
 
 const API_KEY = process.env.RESEND_API_KEY || '';
@@ -31,7 +32,7 @@ export const staffAddress = () => { const s = getSettings(); return isEmail(s.no
 let previewSink = null;
 export const collectInto = list => { previewSink = list; };
 
-export async function sendMail({ to, subject, html, text, kind = 'general', replyTo }) {
+export async function sendMail({ to, subject, html, text, kind = 'general', replyTo, attachments = [] }) {
   if (previewSink) { previewSink.push({ kind, subject, html }); return { ok: true }; }
   const recipients = [].concat(to).filter(isEmail).filter(a => !RESERVED.test(a));
   if (!recipients.length) return { ok: false, error: 'No deliverable recipient' };
@@ -45,7 +46,8 @@ export async function sendMail({ to, subject, html, text, kind = 'general', repl
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: `${s.business_name || 'STAYCAMPRV LLC'} <${FROM_ADDRESS}>`, to: recipients, subject, html, text, ...(reply ? { reply_to: reply } : {}) }),
+      body: JSON.stringify({ from: `${s.business_name || 'STAYCAMPRV LLC'} <${FROM_ADDRESS}>`, to: recipients, subject, html, text, ...(reply ? { reply_to: reply } : {}),
+        ...(attachments.length ? { attachments: attachments.map(a => ({ filename: a.filename, content: a.buffer.toString('base64') })) } : {}) }),
       signal: AbortSignal.timeout(15000)
     });
     const data = await res.json().catch(() => ({}));
@@ -255,29 +257,62 @@ export async function bookingReceived(b, itemName, { paymentLink = false } = {})
     text: plain([title, '', intro, '', `Confirmation code: ${b.code}`, `${itemName}`, `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, `Total: ${money(b.total)}`, '', `Manage your booking: ${manageUrl(b)}`])
   });
 }
-export async function bookingConfirmed(b, itemName) {
+// ---------- lease agreement ----------
+// Once a booking is confirmed and paid in full, the guest's next email carries the lease agreement as a PDF.
+// It goes out automatically once per booking; `resend` attaches it again when staff resend the confirmation.
+async function leaseFor(b, { resend = false } = {}) {
+  if (!leaseDue(b) || (b.lease_sent_at && !resend)) return null;
+  try { return await leasePdf(b); }
+  catch (e) { console.error(`Lease PDF for ${b.code} failed:`, e.message); return null; }
+}
+const leaseNote = lease => lease ? box(`Your <strong>${esc(lease.title)}</strong> is attached to this email as a PDF. Please read it and keep a copy for your records. Reply to this email if anything in it looks wrong.`, { tone: 'info', title: 'Your agreement' }) : '';
+// Sends the email and, when it carried a lease and went out, records when the lease was sent.
+async function sendWithLease(b, lease, message) {
+  const r = await sendMail({ ...message, attachments: lease ? [lease] : [] });
+  if (lease && r.ok && !previewSink && b.id) await db.prepare("UPDATE bookings SET lease_sent_at = datetime('now') WHERE id = ?").run(b.id);
+  return { ...r, lease: Boolean(lease) };
+}
+// The agreement on its own, for when a booking becomes confirmed and paid without another email going out.
+export async function leaseAgreement(b, itemName, opts) {
+  const lease = await leaseFor(b, opts);
+  if (!lease) return { ok: false, error: 'This booking is not confirmed and paid in full yet.' };
   const first = b.customer_name.split(' ')[0];
-  return sendMail({
+  return sendWithLease(b, lease, {
+    kind: 'lease_agreement', to: b.customer_email, subject: `Your ${lease.title} · ${b.code}`,
+    html: layout({ preheader: `${itemName} · ${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, hero: await unitPhoto(b), eyebrow: 'Your agreement', status: { label: 'Paid in full', tone: 'ok' },
+      title: `${first}, here’s your ${b.kind === 'rv' ? 'rental agreement' : 'lease agreement'}`,
+      intro: `Your booking is confirmed and paid in full, so your ${esc(lease.title)} is ready.`,
+      body: leaseNote(lease) + bookingRows(b, itemName) + arrivalInfo(b), cta: { label: 'View your booking', url: manageUrl(b) } }),
+    text: plain([`Your ${lease.title} is attached.`, '', `${b.code} · ${itemName}`, `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, '', `View your booking: ${manageUrl(b)}`])
+  });
+}
+
+export async function bookingConfirmed(b, itemName, opts) {
+  const first = b.customer_name.split(' ')[0];
+  const lease = await leaseFor(b, opts);
+  return sendWithLease(b, lease, {
     kind: 'booking_confirmed', to: b.customer_email, subject: `Booking confirmed · ${b.code}`,
     html: layout({ preheader: `See you on ${fmtDate(b.start_date)}!`, hero: await unitPhoto(b), eyebrow: 'You’re all set', status: { label: 'Confirmed', tone: 'ok' },
       title: `You’re confirmed, ${first}!`, intro: `Great news: your ${b.kind === 'rv' ? 'RV rental' : 'RV site'} is confirmed. We can’t wait to see you.`,
-      body: bookingRows(b, itemName) + howToPay(b) + arrivalInfo(b), cta: { label: 'View your booking', url: manageUrl(b) } }),
-    text: plain([`You're confirmed, ${first}!`, '', `${b.code} · ${itemName}`, `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, '', `View your booking: ${manageUrl(b)}`])
+      body: leaseNote(lease) + bookingRows(b, itemName) + howToPay(b) + arrivalInfo(b), cta: { label: 'View your booking', url: manageUrl(b) } }),
+    text: plain([`You're confirmed, ${first}!`, lease ? `Your ${lease.title} is attached.` : '', '', `${b.code} · ${itemName}`, `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, '', `View your booking: ${manageUrl(b)}`])
   });
 }
 // Receipt for one payment recorded by staff (or taken online). Falls back to the booking's total paid.
 export async function paymentReceived(b, itemName, { amount = b.amount_paid, method = '', paid_on = '' } = {}) {
   const full = balanceOf(b) <= 0;
   const how = [method && `by ${esc(method)}`, paid_on && `on ${fmtDate(paid_on)}`].filter(Boolean).join(' ');
-  return sendMail({
+  // The payment that completes a confirmed booking brings the lease agreement with its receipt.
+  const lease = full ? await leaseFor(b) : null;
+  return sendWithLease(b, lease, {
     kind: 'payment_received', to: b.customer_email, subject: `${full ? 'Paid in full' : 'Payment received'} · ${b.code}`,
     html: layout({ preheader: `We received ${money(amount)}. Thank you!`, hero: await unitPhoto(b), eyebrow: 'Receipt',
       status: full ? { label: 'Paid in full', tone: 'ok' } : { label: 'Partly paid', tone: 'info' },
       title: full ? 'Paid in full. Thank you!' : 'Payment received. Thank you!',
       intro: `We’ve received your payment of <strong>${money(amount)}</strong>${how ? ' ' + how : ''} for booking ${esc(b.code)}.`
         + (full ? ' You’re all paid up. Keep this email as your receipt.' : ` Your remaining balance is <strong>${money(balanceOf(b))}</strong>.`),
-      body: bookingRows(b, itemName) + (full ? '' : howToPay(b)), cta: { label: 'View your booking', url: manageUrl(b) } }),
-    text: plain([full ? 'Paid in full. Thank you!' : 'Payment received. Thank you!', `Amount: ${money(amount)}${method ? ` (${method})` : ''}`, `Booking: ${b.code}`,
+      body: leaseNote(lease) + bookingRows(b, itemName) + (full ? '' : howToPay(b)), cta: { label: 'View your booking', url: manageUrl(b) } }),
+    text: plain([full ? 'Paid in full. Thank you!' : 'Payment received. Thank you!', lease ? `Your ${lease.title} is attached.` : '', `Amount: ${money(amount)}${method ? ` (${method})` : ''}`, `Booking: ${b.code}`,
       full ? '' : `Balance due: ${money(balanceOf(b))}`, manageUrl(b)])
   });
 }

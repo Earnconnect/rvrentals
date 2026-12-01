@@ -545,6 +545,8 @@ export async function initSchema() {
   }
   // Listings can carry several photos (a JSON list of links). image_url stays as the main photo.
   for (const t of ['rvs', 'campgrounds', 'lots', 'sales']) if (!await hasColumn(t, 'photos')) await db.exec(`ALTER TABLE ${t} ADD COLUMN photos TEXT DEFAULT '[]'`);
+  // When the lease agreement was emailed to the guest (blank until the booking is confirmed and paid in full).
+  if (!await hasColumn('bookings', 'lease_sent_at')) await db.exec('ALTER TABLE bookings ADD COLUMN lease_sent_at TEXT');
   // Payments recorded before the payment history existed become one entry each, so totals keep adding up.
   await db.exec(`INSERT INTO payments (booking_id, amount, method, note, paid_on)
     SELECT id, amount_paid, 'Other', 'Recorded before payment history', substr(created_at, 1, 10) FROM bookings b

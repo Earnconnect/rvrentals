@@ -948,6 +948,7 @@
       </div>
       ${payNote}
       <div class="alert ${b.status === 'cancelled' ? 'alert-warn' : 'alert-ok'}">${esc(next)}</div>
+      ${['confirmed', 'checked_in', 'completed'].includes(b.status) && b.payment_status === 'paid' ? `<p class="no-print" style="margin:0 0 1.25rem"><a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="/api/bookings/${encodeURIComponent(b.code)}/lease.pdf?email=${encodeURIComponent(b.customer_email)}">Download your ${isRv ? 'rental agreement' : 'lease agreement'} (PDF)</a></p>` : ''}
       <div class="panel" style="margin-bottom:1.25rem">
         <div style="display:grid;grid-template-columns:160px 1fr;gap:1.25rem;align-items:center">
           <div class="detail-media" style="border-radius:14px;box-shadow:none">${art(b.kind, b.item)}</div>

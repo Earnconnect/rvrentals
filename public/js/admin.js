@@ -215,6 +215,9 @@
         </div>
       </div>
       <div class="pay-box" id="payBox"><div class="small muted">Loading payments…</div></div>
+      ${b.status === 'cancelled' ? '' : `<p class="small muted" style="margin:.85rem 0 0"><strong>${b.kind === 'rv' ? 'Rental agreement' : 'Lease agreement'}:</strong>
+        ${b.lease_sent_at ? `emailed to the guest on ${fmtDate(b.lease_sent_at)}.` : ['confirmed', 'checked_in'].includes(b.status) && b.payment_status === 'paid' ? 'ready. It goes out with the next confirmation you send.' : 'emailed to the guest as a PDF once this booking is confirmed and paid in full.'}
+        <a href="/api/admin/bookings/${b.id}/lease.pdf" target="_blank" rel="noopener">${b.lease_sent_at ? 'View the PDF' : 'Preview the PDF'}</a></p>`}
       <form id="bkForm" style="margin-top:1.25rem">
         <div class="row">
           <div class="field"><label>Status</label><select name="status">${BOOKING_STATUSES.map(s => `<option value="${s}" ${s === b.status ? 'selected' : ''}>${s.replace('_', ' ')}</option>`).join('')}</select></div>
@@ -241,7 +244,7 @@
     paymentsPanel($('#payBox', m.el), b, updated => { m.close(); after?.(); bookingModal(updated, after); });
     $('[data-resend]', m.el).onclick = async e => {
       const btn = e.currentTarget; btn.disabled = true;
-      try { const r = await api(`/bookings/${b.id}/email`, { method: 'POST', body: {} }); toast(`Email sent to ${r.to}`); }
+      try { const r = await api(`/bookings/${b.id}/email`, { method: 'POST', body: {} }); toast(`Email sent to ${r.to}${r.lease ? ' with the agreement attached' : ''}`); }
       catch (er) { toast(er.message, true); }
       btn.disabled = false;
     };

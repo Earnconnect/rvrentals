@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { db, getSettings, refreshSettings, setSetting, DEFAULT_SETTINGS, hashPassword, verifyPassword, UPLOAD_DIR, SERVERLESS, initSchema, seedIfEmpty } from './db.js';
 import './public/js/regions.js';
 import * as mail from './mailer.js';
+import { leasePdf, leaseDue } from './lease.js';
 import { importListing, ImportError } from './importer.js';
 import { seoFor, renderPage, seoJson, sitemapXml, robotsTxt } from './seo.js';
 
@@ -474,6 +475,16 @@ api.post('/bookings/:code/cancel', rateLimit(10, 60000), async (req, res) => {
   mail.queue(mail.staffCancelled, updated, unit);
   res.json(await publicBooking(updated));
 });
+// The guest's own copy of the lease agreement, once the booking is confirmed and paid in full.
+api.get('/bookings/:code/lease.pdf', rateLimit(10, 60000), async (req, res) => {
+  const b = await findBookingForCustomer(req.params.code, req.query.email);
+  if (!(leaseDue(b) || (b.status === 'completed' && b.payment_status === 'paid'))) throw new HttpError(409, 'The agreement is available once your booking is confirmed and paid in full.');
+  const lease = await leasePdf(b);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="${lease.filename}"`);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.send(lease.buffer);
+});
 api.post('/bookings/:code/pay', rateLimit(10, 60000), async (req, res) => {
   const b = await findBookingForCustomer(req.params.code, req.body?.email);
   if (!STRIPE_KEY) throw new HttpError(400, 'Online payments are not enabled. You can pay at check-in.');
@@ -875,6 +886,8 @@ admin.patch('/bookings/:id', async (req, res) => {
     const nb = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(b.id), unit = await unitName(nb);
     if (status === 'cancelled' && b.status !== 'cancelled') mail.queue(mail.bookingCancelled, nb, unit);
     else if (status === 'confirmed' && b.status === 'pending') mail.queue(mail.bookingConfirmed, nb, unit);
+    // Checked in or restored with no confirmation email going out: a paid booking still gets its lease agreement.
+    else if (leaseDue(nb) && !nb.lease_sent_at) mail.queue(mail.leaseAgreement, nb, unit);
     if (status === 'completed' && b.status !== 'completed' && await canReview(nb)) mail.queue(mail.reviewRequest, nb, unit);
   }
   res.json(hydrate(await db.prepare(`${BOOKINGS_SQL} WHERE b.id = ?`).get(b.id)));
@@ -910,9 +923,12 @@ admin.post('/bookings/:id/payments', async (req, res) => {
   const method = PAY_METHODS.includes(body.method) ? body.method : 'Other';
   const paid_on = isDate(body.paid_on) && body.paid_on <= addDays(todayStr(), 1) ? body.paid_on : todayStr();
   await recordPayment(b.id, { amount: refund ? -amount : amount, method, note: str(body.note, 300), paid_on, by: req.user.email });
-  if (!refund && body.receipt !== false) {
+  if (!refund) {
     const nb = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(b.id);
-    mail.queue(mail.paymentReceived, nb, await unitName(nb), { amount, method, paid_on });
+    // The receipt carries the lease agreement when this payment completes a confirmed booking. With the receipt
+    // switched off, the agreement goes out on its own.
+    if (body.receipt !== false) mail.queue(mail.paymentReceived, nb, await unitName(nb), { amount, method, paid_on });
+    else if (leaseDue(nb) && !nb.lease_sent_at) mail.queue(mail.leaseAgreement, nb, await unitName(nb));
   }
   res.status(201).json(await bookingWithPayments(b.id));
 });
@@ -949,9 +965,19 @@ admin.post('/bookings/:id/email', async (req, res) => {
   if (!b) throw new HttpError(404, 'Booking not found.');
   if (!mail.mailEnabled()) throw new HttpError(400, 'Email is not set up. Add RESEND_API_KEY to the .env file.');
   const unit = await unitName(b);
-  const r = b.status === 'cancelled' ? await mail.bookingCancelled(b, unit) : b.status === 'pending' ? await mail.bookingReceived(b, unit) : await mail.bookingConfirmed(b, unit);
+  const r = b.status === 'cancelled' ? await mail.bookingCancelled(b, unit) : b.status === 'pending' ? await mail.bookingReceived(b, unit) : await mail.bookingConfirmed(b, unit, { resend: true });
   if (!r.ok) throw new HttpError(502, 'Email failed: ' + r.error);
-  res.json({ ok: true, to: b.customer_email });
+  res.json({ ok: true, to: b.customer_email, lease: Boolean(r.lease) });
+});
+// The lease agreement for a booking, to preview or print. Before the booking is confirmed and paid it is a draft.
+admin.get('/bookings/:id/lease.pdf', async (req, res) => {
+  const b = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(req.params.id));
+  if (!b) throw new HttpError(404, 'Booking not found.');
+  const lease = await leasePdf(b);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="${lease.filename}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(lease.buffer);
 });
 
 // ---------- invite a guest to a listing ----------
