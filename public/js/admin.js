@@ -159,8 +159,9 @@
   let bookingFilter = { q: '', status: '', kind: '', when: 'upcoming' };
   async function bookings() {
     const list = await api('/bookings');
-    $('#vActions').innerHTML = '<a class="btn btn-ghost btn-sm" href="/api/admin/export/bookings.csv">Export CSV</a><button class="btn btn-primary btn-sm" id="newBk">+ New booking</button>';
+    $('#vActions').innerHTML = '<a class="btn btn-ghost btn-sm" href="/api/admin/export/bookings.csv">Export CSV</a><button class="btn btn-ghost btn-sm" id="writeEmail">✎ Write an email</button><button class="btn btn-primary btn-sm" id="newBk">+ New booking</button>';
     $('#newBk').onclick = () => newBookingModal();
+    $('#writeEmail').onclick = () => emailModal();
     $('#view').innerHTML = `<div class="toolbar">
         <input class="grow" id="fq" placeholder="Search name, email, code, RV or site…" value="${esc(bookingFilter.q)}">
         <select id="fwhen">${[['upcoming', 'Upcoming & current'], ['past', 'Past'], ['all', 'All dates']].map(([v, l]) => `<option value="${v}" ${v === bookingFilter.when ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -230,6 +231,7 @@
         ${['pending', 'confirmed'].includes(b.status) ? '<button class="btn btn-ghost btn-sm" data-quick="checked_in">Check in</button>' : ''}
         ${b.status === 'checked_in' ? '<button class="btn btn-ghost btn-sm" data-quick="completed">Check out</button>' : ''}
         <button class="btn btn-ghost btn-sm" data-resend>✉ Resend ${b.status === 'cancelled' ? 'cancellation' : 'confirmation'}</button>
+        <button class="btn btn-ghost btn-sm" data-compose>✎ Write an email</button>
       </div><button class="btn btn-ghost" data-close>Close</button><button class="btn btn-primary" id="bkSave">Save</button>`);
     const f = $('#bkForm', m.el);
     const save = async () => {
@@ -242,6 +244,7 @@
     $('#bkSave', m.el).onclick = save;
     $$('[data-quick]', m.el).forEach(btn => btn.onclick = () => { f.status.value = btn.dataset.quick; save(); });
     paymentsPanel($('#payBox', m.el), b, updated => { m.close(); after?.(); bookingModal(updated, after); });
+    $('[data-compose]', m.el).onclick = () => { m.close(); emailModal({ to: b.customer_email, name: b.customer_name, subject: `About your booking ${b.code}`, booking: b }); };
     $('[data-resend]', m.el).onclick = async e => {
       const btn = e.currentTarget; btn.disabled = true;
       try { const r = await api(`/bookings/${b.id}/email`, { method: 'POST', body: {} }); toast(`Email sent to ${r.to}${r.lease ? ' with the agreement attached' : ''}`); }
@@ -544,6 +547,32 @@
     }
     throw new Error('That photo is too large. Please choose a smaller one.');
   }
+  // ---------------- write an email ----------------
+  // A custom email in the brand's design, to a booking's guest or to any address.
+  function emailModal({ to = '', name = '', subject = '', booking = null } = {}) {
+    const canLease = booking && ['confirmed', 'checked_in'].includes(booking.status) && booking.payment_status === 'paid';
+    const m = modal(booking ? `Email ${booking.customer_name}` : 'Write an email', `<form id="emForm" class="form-grid" novalidate>
+      <div class="full" id="emErr"></div>
+      <div class="field"><label for="em_to">To *</label><input id="em_to" name="to" type="email" autocomplete="off" value="${esc(to)}" required></div>
+      <div class="field"><label for="em_name">Their name (for the greeting)</label><input id="em_name" name="name" autocomplete="off" value="${esc(name)}"></div>
+      <div class="field full"><label for="em_subject">Subject *</label><input id="em_subject" name="subject" maxlength="150" value="${esc(subject)}" required></div>
+      <div class="field full"><label for="em_msg">Message *</label><textarea id="em_msg" name="message" maxlength="5000" style="min-height:190px" placeholder="Write your message. Leave a blank line between paragraphs."></textarea></div>
+      ${booking ? `<p class="full small muted" style="margin:0">Booking ${esc(booking.code)}’s details and a link to it are added under your message.</p>` : ''}
+      ${canLease ? `<label class="check full"><input type="checkbox" name="attach_lease"> <span>Attach the ${booking.kind === 'rv' ? 'rental agreement' : 'lease agreement'} (PDF)</span></label>` : ''}
+      <p class="full small muted" style="margin:0">It is sent in your branded email design, starting “Hi ${esc(name.split(' ')[0] || 'their first name')},”. Replies come to your business email.</p>
+    </form>`, '<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="emGo">Send email</button>');
+    const form = $('#emForm', m.el), btn = $('#emGo', m.el);
+    btn.onclick = async () => {
+      const d = formData(form);
+      btn.disabled = true; btn.textContent = 'Sending…'; $('#emErr', m.el).innerHTML = '';
+      try {
+        const r = await api('/email/send', { method: 'POST', body: { ...d, attach_lease: Boolean(d.attach_lease), booking_id: booking?.id } });
+        m.close(); toast(`Email sent to ${r.to}${r.lease ? ' with the agreement attached' : ''}`);
+      } catch (e) { $('#emErr', m.el).innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; btn.disabled = false; btn.textContent = 'Send email'; m.el.scrollTop = 0; }
+    };
+    setTimeout(() => $(to ? (subject ? '#em_msg' : '#em_subject') : '#em_to', m.el)?.focus(), 50);
+  }
+
   // ---------------- invite a guest ----------------
   // Emails a guest a link to view a listing and book it online.
   const INVITE = { rvs: ['Pickup', 'Return'], lots: ['Check-in', 'Check-out'], campgrounds: ['Check-in', 'Check-out'] };
@@ -687,10 +716,13 @@
         <td><strong>${esc(r.name)}</strong><br><a class="small" href="mailto:${esc(r.email)}?subject=${encodeURIComponent('STAYCAMPRV LLC — ' + (isInq ? r.listing_title || 'your inquiry' : r.subject || 'your message'))}">${esc(r.email)}</a>${r.phone ? `<br><a class="small" href="tel:${esc(r.phone)}">${esc(r.phone)}</a>` : ''}</td>
         <td style="max-width:360px;white-space:pre-wrap">${esc(r.message || '')}</td>
         <td><select data-status style="width:auto;padding:.4rem .6rem">${['new', 'contacted', 'closed'].map(s => `<option ${s === r.status ? 'selected' : ''}>${s}</option>`).join('')}</select></td>
-        <td><button class="btn btn-danger btn-sm" data-del>Delete</button></td></tr>`).join('')}
+        <td style="white-space:nowrap"><button class="btn btn-ghost btn-sm" data-reply>Reply</button> <button class="btn btn-danger btn-sm" data-del>Delete</button></td></tr>`).join('')}
       </tbody></table></div>` : '<div class="empty">Inbox zero. Nothing here yet.</div>';
+    $('#vActions').innerHTML = '<button class="btn btn-ghost btn-sm" id="writeEmail">✎ Write an email</button>';
+    $('#writeEmail').onclick = () => emailModal();
     $$('#view tr[data-id]').forEach(tr => {
-      const id = tr.dataset.id;
+      const id = tr.dataset.id, row = rows.find(r => String(r.id) === id);
+      $('[data-reply]', tr).onclick = () => emailModal({ to: row.email, name: row.name, subject: `Re: ${isInq ? row.listing_title || 'your inquiry' : row.subject || 'your message'}` });
       $('[data-status]', tr).onchange = async e => { try { await api(`/${name}/${id}`, { method: 'PATCH', body: { status: e.target.value } }); toast('Updated'); refreshCounts(); } catch (er) { toast(er.message, true); } };
       $('[data-del]', tr).onclick = async () => { if (!confirm('Delete this entry?')) return; try { await api(`/${name}/${id}`, { method: 'DELETE' }); tr.remove(); refreshCounts(); } catch (er) { toast(er.message, true); } };
     });

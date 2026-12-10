@@ -1015,6 +1015,22 @@ admin.get('/email', async (req, res) => {
   res.json({ enabled: mail.mailEnabled(), from: mail.mailFrom(), staff_to: mail.staffAddress(), reply_to: mail.replyAddress(), user_email: req.user.email,
     log: await db.prepare('SELECT * FROM email_log ORDER BY id DESC LIMIT 40').all() });
 });
+// A custom email written by staff, to a booking's guest or to any address.
+admin.post('/email/send', async (req, res) => {
+  const body = req.body || {};
+  if (!mail.mailEnabled()) throw new HttpError(400, 'Email is not set up. Add RESEND_API_KEY to the .env file.');
+  const booking = body.booking_id ? await db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(body.booking_id)) : null;
+  if (body.booking_id && !booking) throw new HttpError(404, 'Booking not found.');
+  const to = str(body.to, 160).toLowerCase(), subject = str(body.subject, 150), message = str(body.message, 5000);
+  if (!EMAIL_RE.test(to)) throw new HttpError(400, 'Enter a valid email address.');
+  if (!subject) throw new HttpError(400, 'Please enter a subject.');
+  if (message.length < 2) throw new HttpError(400, 'Please write a message.');
+  const attachLease = Boolean(body.attach_lease) && leaseDue(booking);
+  const r = await mail.customEmail({ to, name: str(body.name, 100), subject, message, booking, itemName: booking ? await unitName(booking) : '', attachLease });
+  // A 400 so staff see the reason (the error handler hides the details of 5xx errors).
+  if (!r.ok) throw new HttpError(400, 'The email couldn’t be sent: ' + r.error);
+  res.json({ ok: true, to, lease: Boolean(r.lease) });
+});
 admin.post('/email/test', async (req, res) => {
   if (!mail.mailEnabled()) throw new HttpError(400, 'Email is not set up. Add RESEND_API_KEY to the .env file.');
   const to = str(req.body?.to, 160).toLowerCase();

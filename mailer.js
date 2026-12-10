@@ -287,6 +287,25 @@ export async function leaseAgreement(b, itemName, opts) {
   });
 }
 
+// ---------- custom email (written by staff) ----------
+// A one-off message in the brand's design. With a booking, it shows the booking's details and a link to it, and can
+// carry the lease agreement again.
+export async function customEmail({ to, name = '', subject, message, booking = null, itemName = '', attachLease = false }) {
+  const first = String(name).trim().split(/\s+/)[0];
+  const paragraphs = String(message).replace(/\r/g, '').trim().split(/\n\s*\n/).map(t => p(esc(t.trim()).replace(/\n/g, '<br>'))).join('');
+  const lease = booking && attachLease ? await leaseFor(booking, { resend: true }) : null;
+  const details = booking ? rows([['Confirmation code', booking.code, true], [booking.kind === 'rv' ? 'RV' : 'RV site', itemName],
+    ['Dates', `${fmtDate(booking.start_date)} – ${fmtDate(booking.end_date)}`]]) : '';
+  const mail = {
+    kind: 'custom', to, subject,
+    html: layout({ preheader: String(message).trim().slice(0, 120), eyebrow: 'A message from our team', title: subject,
+      intro: first ? `Hi ${esc(first)},` : '', body: paragraphs + leaseNote(lease) + details,
+      cta: booking ? { label: 'View your booking', url: manageUrl(booking) } : undefined }),
+    text: plain([first ? `Hi ${first},` : '', '', String(message).trim(), booking ? `\nBooking ${booking.code}: ${manageUrl(booking)}` : ''])
+  };
+  return booking ? sendWithLease(booking, lease, mail) : sendMail(mail);
+}
+
 export async function bookingConfirmed(b, itemName, opts) {
   const first = b.customer_name.split(' ')[0];
   const lease = await leaseFor(b, opts);
