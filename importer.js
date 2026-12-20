@@ -4,6 +4,7 @@
 //   RVProperty (rvproperty.com) → RV Sites / Pads (sites for rent) or Sales Listings (lots for sale)
 //   RentScout (your own scout site, behind a login) → RV Sites / Pads, with all of the listing's photos
 //   Any other page              → read from its standard share tags and structured data
+//   RVLot Scraper (desktop app) → RV Sites / Pads, pasted with its "Copy for StayCamp" button, with all photos
 //   Pasted text                 → for sites that block automatic access, such as RVezy
 // Seller contact details are never imported.
 import dns from 'node:dns/promises';
@@ -312,6 +313,10 @@ async function readScout(pageUrl) {
   let j;
   try { j = JSON.parse(file.buf.toString('utf8')); } catch { throw new ImportError('Couldn’t read that RentScout listing.'); }
   if (j.kind !== 'rv_lot') throw new ImportError('That RentScout listing is a house, not an RV lot. Only RV lots can be imported.');
+  return scoutFacts(j, base);
+}
+// The listing's JSON → raw facts. Shared by RentScout links and listings copied from RVLot Scraper.
+function scoutFacts(j, base) {
   const place = [j.city, j.state].map(clean).filter(Boolean).join(', ');
   const title = scoutTitle(j, place);
   const all = `${j.title || ''}\n${j.description || ''}`.replace(/[*_]{2,}/g, '');
@@ -319,7 +324,7 @@ async function readScout(pageUrl) {
   const titleRate = /\$\s?[\d,]+(?:\.\d{2})?\s*(?:\/|per\s+|a\s+)\s*(?:night|day|week|month)/i.test(j.title || '') ? clean(j.title) : '';
   const period = /night|day/i.test(j.rent_period) ? 'night' : /week/i.test(j.rent_period) ? 'week' : 'month';
   // RentScout's own copies of the photos, falling back to the original links.
-  const files = [].concat(j.photo_files || []).filter(f => /^photos\/[\w.-]+$/.test(f)).map(f => base + f);
+  const files = base ? [].concat(j.photo_files || []).filter(f => /^photos\/[\w.-]+$/.test(f)).map(f => base + f) : [];
   return {
     source: 'RentScout', title, text: String(j.description || ''),
     photos: files.length ? files : [].concat(j.photos || []).filter(Boolean),
@@ -332,6 +337,18 @@ async function readScout(pageUrl) {
     formatted: formatAd(j.description, j.title), amenities: scoutAmenities(all, j), highlights: scoutHighlights(all, j),
     specs: {}
   };
+}
+// RVLot Scraper (the desktop scraper app) copies a listing as text whose last line is "RVLOT-DATA:{…}".
+// That line carries the same fields as a RentScout listing, with public links to every photo.
+const RVLOT_PHOTOS = 20;   // the most photos a listing can hold
+function readRvlot(text) {
+  const m = String(text).match(/RVLOT-DATA:(\{[\s\S]*\})\s*$/);
+  if (!m) return null;
+  let j;
+  try { j = JSON.parse(m[1]); } catch { throw new ImportError('The RVLot listing was cut off. Copy it again with “Copy for StayCamp” and paste the whole thing.'); }
+  if (j.kind !== 'rv_lot') return null;
+  j.photos = [].concat(j.photos || []).filter(p => /^https:\/\//.test(p));
+  return { ...scoutFacts(j, ''), source: 'RVLot Scraper', maxPhotos: RVLOT_PHOTOS, link: /^https?:\/\/\S+$/.test(j.url || '') ? String(j.url).slice(0, 1000) : '' };
 }
 // Any other page: schema.org data first, then share tags, then the page's main text.
 function readGeneric(root) {
@@ -502,11 +519,21 @@ function toSale(f, notes) {
 
 // ---------- photos ----------
 const IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+function sniffImage(buf) {
+  if (buf.length < 12) return '';
+  if (buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) return 'image/jpeg';
+  if (buf.readUInt32BE(0) === 0x89504E47) return 'image/png';
+  if (buf.toString('latin1', 0, 4) === 'GIF8') return 'image/gif';
+  if (buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
+  return '';
+}
 // Copies a photo into our own photo storage, so the listing never depends on the other site.
 async function savePhoto(url) {
   try {
     const img = await safeFetch(url, { maxBytes: 4 * 1024 * 1024, accept: 'image/*' });
-    const type = img.type.split(';')[0].trim().toLowerCase();
+    let type = img.type.split(';')[0].trim().toLowerCase();
+    // Some photo hosts label their files "binary/octet-stream"; then the file's first bytes say what it is.
+    if (!IMAGE_TYPES[type]) type = sniffImage(img.buf);
     if (!IMAGE_TYPES[type] || img.buf.length < 2000) return null;
     const name = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${IMAGE_TYPES[type]}`;
     await db.prepare('INSERT INTO uploads (name, type, data) VALUES (?, ?, ?)').run(name, type, img.buf);
@@ -520,10 +547,10 @@ async function saveMainPhoto(urls) {
 }
 // Every photo, in the listing's order, downloaded a few at a time.
 const MAX_IMPORT_PHOTOS = 12;
-async function saveAllPhotos(urls) {
+async function saveAllPhotos(urls, max = MAX_IMPORT_PHOTOS) {
   const out = [];
-  urls = urls.slice(0, MAX_IMPORT_PHOTOS);
-  for (let i = 0; i < urls.length; i += 4) out.push(...await Promise.all(urls.slice(i, i + 4).map(savePhoto)));
+  urls = urls.slice(0, max);
+  for (let i = 0; i < urls.length; i += 5) out.push(...await Promise.all(urls.slice(i, i + 5).map(savePhoto)));
   return out.filter(Boolean);
 }
 
@@ -549,7 +576,9 @@ export async function importListing({ target, url = '', text = '', photoUrl = ''
     if (host === 'rvproperty.com' && target === 'rvs') throw new ImportError('RVProperty ads are lots and sites. Import them under RV Sites / Pads or Sales Listings.');
     if (host === 'rvngo.com' && target !== 'rvs') throw new ImportError('RV n’ GO listings are RV rentals. Import them under RV Fleet.');
   } else if (clean(text).length > 20) {
-    facts = readPasted(text);
+    facts = readRvlot(text);
+    if (facts && target !== 'lots') throw new ImportError('RVLot listings are RV lots for rent. Import them under RV Sites / Pads.');
+    if (facts) sourceUrl = facts.link; else facts = readPasted(text);
   } else {
     throw new ImportError('Paste a listing link, or the listing’s text.');
   }
@@ -557,15 +586,16 @@ export async function importListing({ target, url = '', text = '', photoUrl = ''
   const notes = [];
   const draft = TARGETS[target](facts, notes);
   if (sourceUrl) draft.source_url = sourceUrl;
-  const photos = [photoUrl, ...facts.photos].filter(Boolean).map(p => new URL(p, sourceUrl || undefined).href);
+  const photos = [...new Set([photoUrl, ...facts.photos].filter(Boolean).map(p => new URL(p, sourceUrl || undefined).href))];
+  const cap = facts.maxPhotos || MAX_IMPORT_PHOTOS;
   if (facts.allPhotos) {
-    draft.photos = await saveAllPhotos(photos);
+    draft.photos = await saveAllPhotos(photos, cap);
     draft.image_url = draft.photos[0] || null;
   } else {
     draft.image_url = photos.length ? await saveMainPhoto(photos) : null;
   }
   if (!draft.image_url) notes.push(photos.length ? 'The photo couldn’t be downloaded. Upload one yourself.' : 'No photo was imported. Upload one, or paste a photo link.');
-  else if (facts.allPhotos) notes.push(`Imported ${draft.photos.length} of the listing’s ${photos.length} photos${draft.photos.length < Math.min(photos.length, MAX_IMPORT_PHOTOS) ? ' (broken or thumbnail-size images are skipped)' : ''}. The first one is the main photo.`);
+  else if (facts.allPhotos) notes.push(`Imported ${draft.photos.length} of the listing’s ${photos.length} photos${draft.photos.length < Math.min(photos.length, cap) ? ' (broken or thumbnail-size images are skipped)' : ''}. The first one is the main photo.`);
   else if (facts.photos.length > 1) notes.push(`Imported the main photo (the listing has ${facts.photos.length}).`);
   if (sourceUrl) {
     const dupe = await db.prepare(`SELECT id FROM ${TABLES[target]} WHERE source_url = ?`).get(sourceUrl);

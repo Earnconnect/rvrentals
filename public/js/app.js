@@ -466,6 +466,9 @@
     const homeLocs = R.locationsFrom(S);
     const active = rvs.filter(r => r.status === 'active');
     const featured = (active.filter(r => r.featured).length ? active.filter(r => r.featured) : active).slice(0, 3);
+    // RV sites lead the homepage: private sites first, those with a photo first, newest first.
+    const openSites = lots.filter(l => l.status === 'active');
+    const featuredSites = [...openSites].sort((a, b) => (isPrivate(b) - isPrivate(a)) || (Boolean(b.image_url) - Boolean(a.image_url)) || (b.id - a.id)).slice(0, 6);
     const lotsForSale = saleList.filter(s => s.category === 'lot' && s.status !== 'sold').slice(0, 3);
     const t = todayStr();
     const title = esc(S.hero_title || '').replace(/(\S+)\.?$/, m => `<em>${m}</em>`);
@@ -473,18 +476,18 @@
       <section class="hero">
         <div class="hero-bg">${photo('hero-lakeside', 'Motorhome parked on a lakeside campsite at golden hour', { large: true, eager: true })}</div>
         <div class="container"><div class="hero-copy reveal">
-          <span class="eyebrow">RV rentals · Campgrounds · RV sales — ${esc(R.regionsLabel(S, true))}</span>
+          <span class="eyebrow">RV sites · RV rentals · RV sales — ${esc(R.regionsLabel(S, true))}</span>
           <h1>${title}</h1>
           <p class="lead">${esc(S.hero_subtitle)}</p>
           <div class="search-card">
             <div class="tabs" role="tablist">
-              <button class="active" data-mode="rentals">Rent an RV</button><button data-mode="sites">Book an RV site</button><button data-mode="sales">Buy</button>
+              <button class="active" data-mode="sites">Book an RV site</button><button data-mode="rentals">Rent an RV</button><button data-mode="sales">Buy</button>
             </div>
             <form id="searchForm" class="search-fields"></form>
           </div>
           <div class="hero-stats">
+            <div><strong>${lots.length || '28'}</strong>RV sites to book</div>
             <div><strong>${active.length}</strong>RVs ready to rent</div>
-            <div><strong>${lots.length || '28'}</strong>full-hookup sites</div>
             <div><strong>${R.locationsFrom(S).length || 1}</strong>states: ${esc(R.regionsLabel(S, true))}</div>
             <div><strong>24/7</strong>roadside assistance</div>
           </div>
@@ -498,14 +501,20 @@
         <div class="trust-item"><span class="ico">${icon('key')}</span><div><strong>Own your spot</strong>Deeded RV lots & financing</div></div>
       </div></section>
 
-      <section class="block"><div class="container">
-        <div class="section-head"><div><span class="eyebrow">Three ways to RV with us</span><h2>Rent it. Park it. Own it.</h2></div>
+      ${featuredSites.length ? `<section class="block"><div class="container">
+        <div class="section-head"><div><span class="eyebrow">Park and stay</span><h2>Featured RV sites</h2>
+          <p>Private, full-hookup RV sites you can book by the night, week or month.</p></div><a class="btn btn-ghost" href="/sites">View all ${openSites.length} RV sites</a></div>
+        <div class="grid">${featuredSites.map(l => lotCard(l)).join('')}</div>
+      </div></section>` : ''}
+
+      <section class="block"${featuredSites.length ? ' style="padding-top:0"' : ''}><div class="container">
+        <div class="section-head"><div><span class="eyebrow">Three ways to RV with us</span><h2>Park it. Rent it. Own it.</h2></div>
           <p>One local team for the whole journey — from your first weekend trip to a lot of your own by the lake.</p></div>
         <div class="pillars">
-          <a class="pillar" href="/rentals"><div class="art">${photo('class-c-surf', 'Couple relaxing beside their rental motorhome')}</div><span class="num">01</span><div class="body"><h3>RV rentals</h3><p>Motorhomes, camper vans and towables, cleaned and road-checked before every trip.</p><span class="link">Browse the fleet ${icon('arrow').replace('<svg', '<svg width="16" height="16"')}</span></div></a>
-          <a class="pillar" href="/sites"><div class="art">${photo('resort-palms', 'RV sites under palm trees')}</div><span class="num">02</span><div class="body">${campList.length
+          <a class="pillar" href="/sites"><div class="art">${photo('resort-palms', 'RV sites under palm trees')}</div><span class="num">01</span><div class="body">${campList.length
             ? '<h3>RV resort sites</h3><p>Lakefront, pull-through and extended-stay sites by the night, week or month.</p>'
             : '<h3>RV sites</h3><p>Full-hookup RV sites by the night, week or month.</p>'}<span class="link">${campList.length ? 'See the park map' : 'See RV sites'} ${icon('arrow').replace('<svg', '<svg width="16" height="16"')}</span></div></a>
+          <a class="pillar" href="/rentals"><div class="art">${photo('class-c-surf', 'Couple relaxing beside their rental motorhome')}</div><span class="num">02</span><div class="body"><h3>RV rentals</h3><p>Motorhomes, camper vans and towables, cleaned and road-checked before every trip.</p><span class="link">Browse the fleet ${icon('arrow').replace('<svg', '<svg width="16" height="16"')}</span></div></a>
           <a class="pillar" href="/sales"><div class="art">${photo('lot-lake', 'Lakefront land surrounded by palms')}</div><span class="num">03</span><div class="body"><h3>RV & lot sales</h3><p>Inspected new and pre-owned RVs, plus deeded RV lots you can own outright.</p><span class="link">Shop listings ${icon('arrow').replace('<svg', '<svg width="16" height="16"')}</span></div></a>
         </div>
       </div></section>
@@ -584,7 +593,7 @@
       if (mode !== 'sales' && f.start && f.end && f.end <= f.start) return toast('Check-out must be after check-in.', true);
       navigate(`/${mode}${qsOf(f)}`);
     };
-    draw('rentals');
+    draw('sites');
   }
 
   async function rentals(_, q) {

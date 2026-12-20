@@ -459,7 +459,7 @@
         <div class="field"><label>Link to ${info.from} (or another listing page)</label><input name="url" type="url" placeholder="${info.example}"></div>
       </div>
       <div data-pane="text" class="hidden">
-        <p class="small muted" style="margin-top:0">For sites that block automatic imports, such as RVezy: open the listing in your browser, press <strong>Ctrl+A</strong> then <strong>Ctrl+C</strong>, and paste it here.</p>
+        <p class="small muted" style="margin-top:0">For sites that block automatic imports, such as RVezy: open the listing in your browser, press <strong>Ctrl+A</strong> then <strong>Ctrl+C</strong>, and paste it here.${name === 'lots' ? ' From <strong>RVLot Scraper</strong>: open the listing, click <strong>Copy for StayCamp</strong>, and paste it here. All its photos come with it.' : ''}</p>
         <div class="field"><label>Listing text</label><textarea name="text" style="min-height:160px" placeholder="Paste the listing here"></textarea></div>
         <div class="field"><label>Photo link (optional)</label><input name="photo_url" type="url" placeholder="Right-click the main photo → Copy image address"></div>
       </div>
