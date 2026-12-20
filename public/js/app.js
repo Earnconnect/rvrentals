@@ -315,6 +315,8 @@
         st.quote = qt;
         box.innerHTML = qt.lines.map(l => `<div class="quote-line"><span>${esc(l.label)}</span><span>${money2(l.amount)}</span></div>`).join('')
           + `<div class="quote-line total"><span>Total</span><span>${money2(qt.total)}</span></div>`
+          + (qt.due_later > 0 ? `<div class="quote-line due-now"><span>Due now (first month)</span><span>${money2(qt.due_now)}</span></div>
+            <div class="quote-line small muted"><span>The rest, paid month by month</span><span>${money2(qt.due_later)}</span></div>` : '')
           + (qt.deposit ? `<div class="quote-line small muted"><span>Refundable security deposit (due at pickup)</span><span>${money2(qt.deposit)}</span></div>` : '')
           + (qt.available ? '' : `<div class="alert alert-error" style="margin:.75rem 0 0">Not available for these dates. Please pick different dates.</div>`);
         btn.disabled = !qt.available;
@@ -448,7 +450,8 @@
         <button class="btn btn-ghost btn-sm" id="backBtn">← Change dates</button>
         <h3 style="margin:1rem 0 .25rem">Your trip</h3>
         <p class="small muted" style="margin:0 0 .75rem">${esc(isRv ? item.name : 'Site ' + item.code)} · ${fmtDate(st.start, { month: 'short', day: 'numeric' })} – ${fmtDate(st.end, { month: 'short', day: 'numeric', year: 'numeric' })} · ${stayLabel(qt.nights)} · ${st.guests} guest${st.guests > 1 ? 's' : ''}</p>
-        <div class="quote-line total" style="margin:0 0 1rem;border:0;padding:0"><span>Total</span><span>${money2(qt.total)}</span></div>
+        <div class="quote-line total" style="margin:0 0 ${qt.due_later > 0 ? '.35rem' : '1rem'};border:0;padding:0"><span>Total</span><span>${money2(qt.total)}</span></div>
+        ${qt.due_later > 0 ? `<div class="quote-line due-now" style="margin:0 0 1rem"><span>Due now (first month)</span><span>${money2(qt.due_now)}</span></div>` : ''}
         <form id="bookForm" novalidate>
           <div id="formErr"></div>
           <div class="field"><label for="bName">Full name</label><input id="bName" name="name" autocomplete="name" required value="${esc(guest.name || '')}"></div>
@@ -456,7 +459,7 @@
           <div class="field"><label for="bPhone">Mobile phone</label><input id="bPhone" name="phone" type="tel" autocomplete="tel" required value="${esc(guest.phone || '')}"></div>
           <div class="field"><label for="bNotes">Notes for our team <span class="muted">(optional)</span></label><textarea id="bNotes" name="notes" placeholder="${isRv ? 'Delivery address, arrival time, questions…' : 'Arrival time, pets, slide-out side…'}">${esc(st.notes || '')}</textarea></div>
           <label class="check field"><input type="checkbox" name="agree" required> <span>I agree to the <a href="/legal/terms" target="_blank">Terms of Service</a> and <a href="/legal/cancellation" target="_blank">Cancellation Policy</a>, and have read the <a href="/legal/privacy" target="_blank">Privacy Policy</a>.${isRv ? ' The driver is 25+ with a valid license.' : ''}</span></label>
-          <button class="btn btn-primary btn-block" type="submit">${S.payments_enabled ? `Continue to secure payment · ${money2(qt.total)}` : 'Request booking'}</button>
+          <button class="btn btn-primary btn-block" type="submit">${S.payments_enabled ? `Continue to secure payment · ${money2(qt.due_now ?? qt.total)}` : 'Request booking'}</button>
         </form>`;
       $('#backBtn', el).onclick = () => { st.step = 'dates'; drawDates(); };
       $('#bookForm', el).oninput = ev => {
@@ -482,7 +485,7 @@
           else navigate(`/booking/${res.booking.code}?new=1`);
         } catch (err) {
           $('#formErr', el).innerHTML = `<div class="alert alert-error">${esc(err.message)}</div>`;
-          btn.disabled = false; btn.textContent = S.payments_enabled ? `Continue to secure payment · ${money2(qt.total)}` : 'Request booking';
+          btn.disabled = false; btn.textContent = S.payments_enabled ? `Continue to secure payment · ${money2(qt.due_now ?? qt.total)}` : 'Request booking';
         }
       };
     }
@@ -541,14 +544,6 @@
         <div class="trust-item"><span class="ico">${icon('plug')}</span><div><strong>Full hookups</strong>Water, sewer, 30/50 amp & Wi-Fi</div></div>
         <div class="trust-item"><span class="ico">${icon('key')}</span><div><strong>Own your spot</strong>Deeded RV lots & financing</div></div>
       </div></section>
-
-      <section class="roadtrip" aria-hidden="true">
-        <i class="rt-sun"></i><i class="rt-cloud"></i><i class="rt-cloud b"></i><i class="rt-cloud c"></i>
-        <svg class="rt-hills" viewBox="0 0 1440 120" preserveAspectRatio="none"><path d="M0 120V70c120-40 240-52 380-22 120 26 200 30 330-6 150-42 290-40 420 2 110 34 210 30 310-4v80z" fill="#DCEDE7"/><path d="M0 120V92c160-30 300-34 460-10 150 22 260 20 420-8 170-30 330-22 560 14v32z" fill="#C5E0D7"/></svg>
-        <span class="rt-tree" style="left:6%;--s:1"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:11%;--s:.72"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:27%;--s:.85"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:44%;--s:1.1"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:49%;--s:.7"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:63%;--s:.9"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:79%;--s:1.05"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:84%;--s:.75"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:94%;--s:.9"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span>
-        <div class="rt-rv"><svg viewBox="0 0 150 76" aria-hidden="true"><ellipse cx="74" cy="72" rx="62" ry="3.5" fill="rgba(10,43,39,.16)"/><circle class="rt-puff" cx="6" cy="58" r="5" fill="#cfd8d5"/><circle class="rt-puff b" cx="6" cy="58" r="5" fill="#cfd8d5"/><rect x="34" y="6" width="34" height="7" rx="3" fill="#E4F0EC" stroke="#0E3B36" stroke-width="2"/><rect x="10" y="12" width="108" height="48" rx="12" fill="#fff" stroke="#0E3B36" stroke-width="3"/><path d="M118 32h10a12 12 0 0 1 12 12v11a5 5 0 0 1-5 5h-17z" fill="#fff" stroke="#0E3B36" stroke-width="3" stroke-linejoin="round"/><path d="M122 37h6a7 7 0 0 1 7 7v3h-13z" fill="#BFE3DA"/><path d="M11.5 46h127" stroke="#E4572E" stroke-width="5"/><path d="M11.5 52h127" stroke="#F7A55B" stroke-width="2.5"/><rect x="20" y="21" width="24" height="15" rx="4.5" fill="#BFE3DA"/><rect x="50" y="21" width="24" height="15" rx="4.5" fill="#BFE3DA"/><rect x="84" y="21" width="18" height="37" rx="4.5" fill="#F7F4EE" stroke="#0E3B36" stroke-width="2.5"/><circle cx="88.5" cy="41" r="1.6" fill="#0E3B36"/><circle cx="138" cy="53" r="2.4" fill="#FFD08A"/><g class="rt-wheel"><circle cx="36" cy="62" r="10" fill="#13201E"/><circle cx="36" cy="62" r="4.8" fill="#E5DFD4"/><path d="M36 58v8M32 62h8" stroke="#13201E" stroke-width="1.8"/></g><g class="rt-wheel"><circle cx="104" cy="62" r="10" fill="#13201E"/><circle cx="104" cy="62" r="4.8" fill="#E5DFD4"/><path d="M104 58v8M100 62h8" stroke="#13201E" stroke-width="1.8"/></g></svg></div>
-        <i class="rt-road"></i>
-      </section>
 
       ${featuredSites.length ? `<section class="block"><div class="container">
         <div class="section-head"><div><span class="eyebrow">Park and stay</span><h2>Featured RV sites</h2>
@@ -1027,6 +1022,7 @@
     const isRv = b.kind === 'rv';
     const canCancel = ['pending', 'confirmed'].includes(b.status) && b.start_date > todayStr();
     const balance = Math.max(0, b.total - b.amount_paid);
+    const payNow = b.pay_now ?? balance, monthly = b.due_now > 0 && payNow < balance - 0.005;
     const next = {
       pending: S.payments_enabled && b.payment_status !== 'paid' ? 'Your dates are held. Complete payment to confirm, or our team will contact you within a few hours.'
         : `Your request is in! Our team will review it and confirm by email within a few business hours.${b.hold_until ? ` Your dates are held until ${fmtDate(b.hold_until)}: please pay or reply to our email by then to keep them.` : ''}`,
@@ -1043,7 +1039,7 @@
       </div>
       ${payNote}
       <div class="alert ${b.status === 'cancelled' ? 'alert-warn' : 'alert-ok'}">${esc(next)}</div>
-      ${['confirmed', 'checked_in', 'completed'].includes(b.status) && b.payment_status === 'paid' ? `<p class="no-print" style="margin:0 0 1.25rem"><a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="/api/bookings/${encodeURIComponent(b.code)}/lease.pdf?email=${encodeURIComponent(b.customer_email)}">Download your ${isRv ? 'rental agreement' : 'lease agreement'} (PDF)</a></p>` : ''}
+      ${['confirmed', 'checked_in', 'completed'].includes(b.status) && (b.payment_status === 'paid' || (b.first_month_paid && b.status !== 'completed')) ? `<p class="no-print" style="margin:0 0 1.25rem"><a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="/api/bookings/${encodeURIComponent(b.code)}/lease.pdf?email=${encodeURIComponent(b.customer_email)}">Download your ${isRv ? 'rental agreement' : 'lease agreement'} (PDF)</a></p>` : ''}
       <div class="panel" style="margin-bottom:1.25rem">
         <div style="display:grid;grid-template-columns:160px 1fr;gap:1.25rem;align-items:center">
           <div class="detail-media" style="border-radius:14px;box-shadow:none">${art(b.kind, b.item)}</div>
@@ -1068,12 +1064,14 @@
           <div class="quote-line total"><span>Total</span><span>${money2(b.total)}</span></div>
           <div class="quote-line"><span>Paid</span><span>${money2(b.amount_paid)}</span></div>
           <div class="quote-line" style="font-weight:700"><span>Balance due</span><span>${money2(b.status === 'cancelled' ? 0 : balance)}</span></div>
+          ${monthly && b.status !== 'cancelled' ? `<div class="quote-line due-now"><span>${b.first_month_paid ? 'Next monthly payment' : 'Due now (first month)'}</span><span>${money2(payNow)}</span></div>
+          <div class="quote-line small muted"><span>The rest is paid month by month</span><span></span></div>` : ''}
           ${b.deposit ? `<div class="quote-line small muted"><span>Refundable deposit at pickup</span><span>${money2(b.deposit)}</span></div>` : ''}
         </div>
       </div>
       ${!S.payments_enabled && balance > 0 && b.status !== 'cancelled' && (S.payment_instructions || '').trim() ? `<div class="panel pay-info">
         <h3>How to pay</h3><p style="margin:0;white-space:pre-line">${esc(S.payment_instructions.trim())}</p>
-        <p class="small muted" style="margin:.75rem 0 0">Balance due: <strong>${money2(balance)}</strong>. Questions about payment? Email <a href="mailto:${esc(S.email)}">${esc(S.email)}</a>.</p></div>` : ''}
+        <p class="small muted" style="margin:.75rem 0 0">${monthly ? `${b.first_month_paid ? 'Next monthly payment' : 'Due now (first month)'}: <strong>${money2(payNow)}</strong>. The rest (${money2(balance - payNow)}) is paid month by month` : `Balance due: <strong>${money2(balance)}</strong>`}. Questions about payment? Email <a href="mailto:${esc(S.email)}">${esc(S.email)}</a>.</p></div>` : ''}
       ${b.can_review ? `<div class="panel review-panel no-print" id="review">
         <h3 style="margin-top:0">How was your ${isRv ? 'trip' : 'stay'}?</h3>
         <p class="muted small">Share a few words about ${esc(b.item_name)}. Reviews are checked by our team before they appear on the website.</p>
@@ -1089,7 +1087,7 @@
           <button class="btn btn-primary">Submit review</button>
         </form></div>` : ''}
       <div class="no-print" style="display:flex;gap:.75rem;flex-wrap:wrap;margin:1.5rem 0 3rem">
-        ${S.payments_enabled && balance > 0 && b.payment_status !== 'paid' && b.status !== 'cancelled' ? '<button class="btn btn-primary" id="payBtn">Pay ' + money2(balance) + ' now</button>' : ''}
+        ${S.payments_enabled && balance > 0 && b.payment_status !== 'paid' && b.status !== 'cancelled' ? '<button class="btn btn-primary" id="payBtn">Pay ' + money2(payNow) + ' now</button>' : ''}
         <button class="btn btn-ghost" onclick="window.print()">Print</button>
         <a class="btn btn-ghost" href="/contact?subject=${encodeURIComponent('Booking ' + b.code)}">Request a change</a>
         ${canCancel ? '<button class="btn btn-danger" id="cancelBtn">Cancel booking</button>' : ''}

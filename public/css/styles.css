@@ -905,3 +905,18 @@ a.card.rise.in:hover { transform: translateY(-4px); transition-delay: 0s !import
 .lt-plan strong { font-family: var(--display); font-size: 1.2rem; font-weight: 600; color: #fff; }
 .lt-plan span { color: rgba(255, 255, 255, .78); font-size: .92rem; }
 @media (max-width: 860px) { .longterm { grid-template-columns: 1fr; border-radius: 22px; } }
+
+/* first month due up front on monthly stays */
+.quote-line.due-now { font-weight: 700; color: var(--palm-2); background: var(--palm-soft); border-radius: 10px; padding: .55rem .7rem; margin-top: .5rem; border: 0; }
+
+/* ---------- road-trip scenery as the whole-site background ---------- */
+.site-scene { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: linear-gradient(180deg, #fff 0%, #FEF8EF 38%, #FCF1E2 100%); }
+.site-scene .rt-hills { bottom: 12px; height: clamp(150px, 34vh, 330px); }
+.site-scene .rt-sun { top: max(170px, 22vh); right: 11%; width: clamp(36px, 4vw, 58px); }
+.site-scene .rt-cloud { top: 30vh; }
+.site-scene .rt-cloud.b { top: 44vh; }
+.site-scene .rt-cloud.c { top: 24vh; }
+.site-scene .rt-tree { width: clamp(16px, 1.9vw, 28px); }
+.site-scene .rt-rv { width: clamp(96px, 11vw, 160px); animation-duration: 34s; }
+@media (max-width: 640px) { .site-scene .rt-hills { height: 24vh; } .site-scene .rt-sun { right: 7%; } }
+@media print { .site-scene { display: none; } }

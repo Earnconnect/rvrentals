@@ -3,7 +3,7 @@
 // Templates use tables and inline styles because that is what email apps reliably render. Photos are the same
 // ones the website shows, loaded from BASE_URL, so they only appear when BASE_URL is the public site address.
 import { db, getSettings } from './db.js';
-import { leasePdf, leaseDue, leaseTitle } from './lease.js';
+import { leasePdf, leaseDue, leaseTitle, firstMonthPaid } from './lease.js';
 import './public/js/art.js';
 
 const API_KEY = process.env.RESEND_API_KEY || '';
@@ -220,6 +220,8 @@ function bookingRows(b, itemName) {
     ['Total', money(b.total), true],
     ['Paid', money(b.amount_paid)],
     balance > 0 && b.amount_paid > 0 ? ['Balance due', money(balance), true] : null,
+    b.due_now > 0 && balance > 0 ? (firstMonthPaid(b) ? ['Paid monthly', 'The rest is due a month at a time']
+      : ['Due now (first month)', money(Math.max(0, Math.round((b.due_now - b.amount_paid) * 100) / 100)), true]) : null,
     b.deposit ? ['Refundable deposit (at pickup)', money(b.deposit)] : null
   ]);
 }
@@ -322,7 +324,7 @@ export async function paymentReceived(b, itemName, { amount = b.amount_paid, met
   const full = balanceOf(b) <= 0;
   const how = [method && `by ${esc(method)}`, paid_on && `on ${fmtDate(paid_on)}`].filter(Boolean).join(' ');
   // The payment that completes a confirmed booking brings the lease agreement with its receipt.
-  const lease = full ? await leaseFor(b) : null;
+  const lease = full || firstMonthPaid(b) ? await leaseFor(b) : null;
   return sendWithLease(b, lease, {
     kind: 'payment_received', to: b.customer_email, subject: `${full ? 'Paid in full' : 'Payment received'} · ${b.code}`,
     html: layout({ preheader: `We received ${money(amount)}. Thank you!`, hero: await unitPhoto(b), eyebrow: 'Receipt',

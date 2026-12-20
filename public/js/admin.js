@@ -211,13 +211,14 @@
           <div class="quote-line total"><span>Total</span><span>${money2(b.total)}</span></div>
           <div class="quote-line"><span>Paid</span><span>${money2(b.amount_paid)}</span></div>
           <div class="quote-line" style="font-weight:700"><span>Balance due</span><span>${money2(balance)}</span></div>
+          ${b.due_now > 0 ? `<div class="quote-line small"><span>Monthly stay: first month up front</span><span>${money2(b.due_now)}${b.amount_paid + 0.005 >= b.due_now ? ' · paid' : ''}</span></div>` : ''}
           ${b.deposit ? `<div class="quote-line small muted"><span>Security deposit</span><span>${money2(b.deposit)}</span></div>` : ''}
           <p style="margin:.6rem 0 0">${pill(b.payment_status)}</p>
         </div>
       </div>
       <div class="pay-box" id="payBox"><div class="small muted">Loading payments…</div></div>
       ${b.status === 'cancelled' ? '' : `<p class="small muted" style="margin:.85rem 0 0"><strong>${b.kind === 'rv' ? 'Rental agreement' : 'Lease agreement'}:</strong>
-        ${b.lease_sent_at ? `emailed to the guest on ${fmtDate(b.lease_sent_at)}.` : ['confirmed', 'checked_in'].includes(b.status) && b.payment_status === 'paid' ? 'ready. It goes out with the next confirmation you send.' : 'emailed to the guest as a PDF once this booking is confirmed and paid in full.'}
+        ${b.lease_sent_at ? `emailed to the guest on ${fmtDate(b.lease_sent_at)}.` : ['confirmed', 'checked_in'].includes(b.status) && (b.payment_status === 'paid' || (b.due_now > 0 && b.amount_paid + 0.005 >= b.due_now)) ? 'ready. It goes out with the next confirmation you send.' : 'emailed to the guest as a PDF once this booking is confirmed and paid in full.'}
         <a href="/api/admin/bookings/${b.id}/lease.pdf" target="_blank" rel="noopener">${b.lease_sent_at ? 'View the PDF' : 'Preview the PDF'}</a></p>`}
       <form id="bkForm" style="margin-top:1.25rem">
         <div class="row">
@@ -550,7 +551,7 @@
   // ---------------- write an email ----------------
   // A custom email in the brand's design, to a booking's guest or to any address.
   function emailModal({ to = '', name = '', subject = '', booking = null } = {}) {
-    const canLease = booking && ['confirmed', 'checked_in'].includes(booking.status) && booking.payment_status === 'paid';
+    const canLease = booking && ['confirmed', 'checked_in'].includes(booking.status) && (booking.payment_status === 'paid' || (booking.due_now > 0 && booking.amount_paid + 0.005 >= booking.due_now));
     const m = modal(booking ? `Email ${booking.customer_name}` : 'Write an email', `<form id="emForm" class="form-grid" novalidate>
       <div class="full" id="emErr"></div>
       <div class="field"><label for="em_to">To *</label><input id="em_to" name="to" type="email" autocomplete="off" value="${esc(to)}" required></div>

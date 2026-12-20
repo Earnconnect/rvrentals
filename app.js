@@ -172,12 +172,21 @@ async function computeQuote(kind, item, start, end, addonIds = [], { excludeId =
     ? `${months} month${months > 1 ? 's' : ''} at $${Number(item.monthly_rate).toLocaleString('en-US')}/month${extraNights ? ` + ${extraNights} night${extraNights > 1 ? 's' : ''}` : ''}`
     : `${nights} night${nights > 1 ? 's' : ''} (avg $${(base / nights).toFixed(2)}/night)`;
   const lines = [{ label: stayLine, amount: base }];
+  // Stays longer than a month on a monthly-rate site: only the first month (its rent, its add-ons and the tax
+  // on them) is due up front. The rest is paid month by month.
+  let dueNow = total;
+  if (months >= 1 && nights > 30) {
+    const firstAddons = addons.reduce((s, a) => s + (a.per === 'night' ? a.price * 30 : a.amount), 0);
+    const first = round2(Number(item.monthly_rate) + firstAddons);
+    dueNow = Math.min(total, round2(first + round2(first * Number(settings.tax_rate || 0))));
+  }
   addons.forEach(a => lines.push({ label: a.name + (a.per === 'night' ? ` × ${nights}` : ''), amount: a.amount }));
   if (fees) lines.push({ label: 'Cleaning & prep fee', amount: fees });
   lines.push({ label: `Taxes (${(settings.tax_rate * 100).toFixed(1)}%)`, amount: tax });
   return {
     nights, start, end, base, addons, addons_total: addonsTotal, fees, tax, total, lines,
     deposit: kind === 'rv' ? round2(item.deposit) : 0,
+    due_now: dueNow, due_later: round2(total - dueNow),
     available: await isAvailable(kind, item.id, start, end, excludeId) && item.status === 'active'
   };
 }
@@ -218,10 +227,10 @@ async function createBooking(body, { admin = false } = {}) {
   // can't both succeed (the database runs one write at a time).
   const code = await genCode();
   const saved = await db.prepare(`INSERT INTO bookings (code, kind, item_id, start_date, end_date, nights, guests, customer_name, customer_email,
-    customer_phone, rig_info, addons, base, addons_total, fees, tax, total, deposit, status, notes, source)
-    SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${FREE_SQL}`).run(
+    customer_phone, rig_info, addons, base, addons_total, fees, tax, total, deposit, due_now, status, notes, source)
+    SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${FREE_SQL}`).run(
     code, kind, item.id, q.start, q.end, q.nights, guests, name, email, phone, rigInfo, JSON.stringify(q.addons),
-    q.base, q.addons_total, q.fees, q.tax, q.total, q.deposit, admin && body.status === 'confirmed' ? 'confirmed' : 'pending',
+    q.base, q.addons_total, q.fees, q.tax, q.total, q.deposit, q.due_now < q.total ? q.due_now : 0, admin && body.status === 'confirmed' ? 'confirmed' : 'pending',
     str(body.notes, 2000), admin ? 'admin' : 'web',
     kind, item.id, q.end, q.start, 0);
   if (!saved.changes) throw new HttpError(409, taken);
@@ -232,10 +241,17 @@ async function unitName(b) {
   try { return await itemLabel(b.kind, await getItem(b.kind, b.item_id)); } catch { return b.kind === 'rv' ? 'RV rental' : 'RV site'; }
 }
 
+// What a booking should pay next. A monthly stay pays its first month, then a month at a time; anything else pays its balance.
+const firstMonthPaid = b => b.due_now > 0 && b.amount_paid + 0.005 >= b.due_now;
+function payNow(b) {
+  const balance = Math.max(0, round2(b.total - b.amount_paid));
+  if (!(b.due_now > 0) || b.due_now >= b.total) return balance;
+  return Math.min(balance, firstMonthPaid(b) ? b.due_now : round2(b.due_now - b.amount_paid));
+}
 async function publicBooking(b) {
   const item = await db.prepare(`SELECT * FROM ${TABLE[b.kind]} WHERE id = ?`).get(b.item_id);
   const { admin_notes, stripe_session, hold_warned_at, ...rest } = hydrate(b);
-  return { ...rest, hold_until: holdUntil(b), item_name: item ? await itemLabel(b.kind, item) : 'Unknown', item: item ? hydrate(item) : null };
+  return { ...rest, pay_now: payNow(b), first_month_paid: firstMonthPaid(b), hold_until: holdUntil(b), item_name: item ? await itemLabel(b.kind, item) : 'Unknown', item: item ? hydrate(item) : null };
 }
 
 // ---------- unpaid holds ----------
@@ -291,7 +307,7 @@ async function createCheckout(b) {
     customer_email: b.customer_email,
     'line_items[0][quantity]': '1',
     'line_items[0][price_data][currency]': 'usd',
-    'line_items[0][price_data][unit_amount]': String(Math.round(b.total * 100)),
+    'line_items[0][price_data][unit_amount]': String(Math.round(payNow(b) * 100)),
     'line_items[0][price_data][product_data][name]': `${await itemLabel(b.kind, item)} · ${b.start_date} → ${b.end_date}`,
     'line_items[0][price_data][product_data][description]': `STAYCAMPRV booking ${b.code}`,
     'metadata[code]': b.code,
@@ -500,10 +516,11 @@ api.get('/payments/verify', async (req, res) => {
   if (!STRIPE_KEY) throw new HttpError(400, 'Payments not enabled.');
   const session = await stripe('GET', `/checkout/sessions/${encodeURIComponent(str(req.query.session_id, 200))}`);
   const b = await db.prepare('SELECT * FROM bookings WHERE code = ?').get(session.metadata?.code || '');
-  if (!b || b.stripe_session !== session.id) throw new HttpError(404, 'Booking not found for this payment.');
-  if (session.payment_status === 'paid' && b.payment_status !== 'paid') {
-    // Claim the payment first so a double page load can't record it twice.
-    const r = await db.prepare(`UPDATE bookings SET payment_status = 'paid', status = CASE WHEN status = 'pending' THEN 'confirmed' ELSE status END WHERE id = ? AND payment_status != 'paid'`).run(b.id);
+  if (!b || ![session.id, 'paid:' + session.id].includes(b.stripe_session)) throw new HttpError(404, 'Booking not found for this payment.');
+  if (session.payment_status === 'paid' && b.stripe_session === session.id) {
+    // Claim the checkout first so a double page load can't record it twice (a monthly stay is paid in parts,
+    // so the payment status alone can't tell).
+    const r = await db.prepare(`UPDATE bookings SET stripe_session = ?, status = CASE WHEN status = 'pending' THEN 'confirmed' ELSE status END WHERE id = ? AND stripe_session = ?`).run('paid:' + session.id, b.id, session.id);
     if (r.changes) {
       const amount = round2(session.amount_total / 100);
       await recordPayment(b.id, { amount, method: 'Card (online)', note: 'Stripe Checkout', by: 'Stripe' });

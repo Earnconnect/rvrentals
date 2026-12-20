@@ -134,6 +134,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   tax REAL DEFAULT 0,
   total REAL DEFAULT 0,
   deposit REAL DEFAULT 0,
+  due_now REAL DEFAULT 0,
   amount_paid REAL DEFAULT 0,
   payment_status TEXT DEFAULT 'unpaid',
   status TEXT DEFAULT 'pending',
@@ -535,6 +536,8 @@ export async function initSchema() {
       ALTER TABLE chats ADD COLUMN emailed_up_to INTEGER DEFAULT 0;`);
     await markChatRepliesEmailed();
   }
+  // First month due up front on stays longer than a month (0 = the whole total is due as usual).
+  if (!await hasColumn('bookings', 'due_now')) await db.exec('ALTER TABLE bookings ADD COLUMN due_now REAL DEFAULT 0');
   if (!await hasColumn('bookings', 'hold_warned_at')) await db.exec('ALTER TABLE bookings ADD COLUMN hold_warned_at TEXT');
   // Link a listing was imported from (staff only; used to spot duplicate imports).
   for (const t of ['rvs', 'lots', 'sales']) if (!await hasColumn(t, 'source_url')) await db.exec(`ALTER TABLE ${t} ADD COLUMN source_url TEXT`);

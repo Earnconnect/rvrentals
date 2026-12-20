@@ -15,7 +15,9 @@ registerStdFonts(Helvetica, HelveticaBold, HelveticaOblique, TimesBold);
 const R = globalThis.RFRegions;
 
 // A lease goes out when the stay is confirmed (or the guest has checked in) and nothing is left to pay.
-export const leaseDue = b => Boolean(b) && ['confirmed', 'checked_in'].includes(b.status) && b.payment_status === 'paid';
+// Monthly stays pay the first month up front, so their agreement is ready once that month is in.
+export const firstMonthPaid = b => Boolean(b) && b.due_now > 0 && b.amount_paid + 0.005 >= b.due_now;
+export const leaseDue = b => Boolean(b) && ['confirmed', 'checked_in'].includes(b.status) && (b.payment_status === 'paid' || firstMonthPaid(b));
 export const leaseTitle = b => b.kind === 'rv' ? 'RV Rental Agreement' : 'RV Site Lease Agreement';
 export const leaseFileName = b => `${b.kind === 'rv' ? 'RV-Rental-Agreement' : 'RV-Site-Lease-Agreement'}-${String(b.code).replace(/[^A-Za-z0-9-]/g, '')}.pdf`;
 
@@ -54,6 +56,7 @@ async function gather(b) {
     draft: leaseDue(b) || (b.status === 'completed' && paid) ? '' : 'DRAFT  ·  ',
     paidFact: paid ? ['Total paid', `${money(b.amount_paid)} (paid in full)`] : ['Paid to date', `${money(b.amount_paid)} of ${money(b.total)}`],
     paidLine: what => paid ? `Host confirms that it has received ${money(b.amount_paid)}, most recently on ${shortDate(paidOn)}, and that ${what} are paid in full.`
+      : firstMonthPaid(b) ? `Host has received ${money(b.amount_paid)} to date, most recently on ${shortDate(paidOn)}, which covers the first month. The balance shown is due in monthly payments, each before the month it covers, as set out in Host’s payment instructions.`
       : `Host has received ${money(b.amount_paid)} to date. The balance shown is due as set out in Host’s payment instructions, and this Agreement takes effect once it is paid in full.`
   };
 }
