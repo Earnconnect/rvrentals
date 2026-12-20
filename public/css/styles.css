@@ -918,5 +918,16 @@ a.card.rise.in:hover { transform: translateY(-4px); transition-delay: 0s !import
 .site-scene .rt-cloud.c { top: 24vh; }
 .site-scene .rt-tree { width: clamp(16px, 1.9vw, 28px); }
 .site-scene .rt-rv { width: clamp(96px, 11vw, 160px); animation-duration: 34s; }
+/* scene-soft: pale road, hills and pines so text stays readable when it scrolls over them */
+.site-scene .rt-hills path:first-child { fill: #E8F3EF; }
+.site-scene .rt-hills path:last-child { fill: #D8EAE4; }
+.site-scene .rt-tree { color: #6DAE9F; opacity: 1; }
+.site-scene .rt-tree rect { fill: #B79C82; }
+.site-scene .rt-road { height: 14px; background: #D3E5DE; border-top: 1px solid #BCD6CD; }
+.site-scene .rt-road::after { top: 5px; background: repeating-linear-gradient(90deg, #fff 0 22px, transparent 22px 46px); }
+.site-scene .rt-rv { bottom: 6px; opacity: .62; }
+.site-scene .rt-sun { opacity: .92; }
+.legal-toc { background: rgba(255, 255, 255, .86); border: 1px solid var(--line); border-radius: 16px; padding: 1rem 1.1rem; }
 @media (max-width: 640px) { .site-scene .rt-hills { height: 24vh; } .site-scene .rt-sun { right: 7%; } }
+@media (max-width: 640px) { .site-scene .rt-cloud.b { display: none; } .site-scene .rt-rv { width: 88px; } }
 @media print { .site-scene { display: none; } }
