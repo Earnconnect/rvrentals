@@ -282,12 +282,19 @@
       rig_length: q.len || '', rig_type: '', quote: null, error: '', step: 'dates', seq: 0
     };
     if (st.start && st.start < todayStr()) st.start = st.end = null;
+    // Long-term stays: sites with a monthly rate can be booked by the month (a month is 30 nights).
+    const canLong = !isRv && item.monthly_rate > 0;
+    const MONTH_CHOICES = [1, 2, 3, 6, 9, 12];
+    st.mode = canLong && ((item.min_nights || 1) >= 28 || q.stay === 'monthly') ? 'long' : 'dates';
+    st.months = MONTH_CHOICES.includes(Number(q.months)) ? Number(q.months) : 1;
+    if (st.mode === 'long') st.end = st.start ? addDays(st.start, st.months * 30) : null;
+    const stayLabel = n => st.mode === 'long' && n % 30 === 0 ? (n === 360 ? '1 year' : `${n / 30} month${n > 30 ? 's' : ''}`) : `${n} night${n > 1 ? 's' : ''}`;
     const maxGuests = isRv ? item.sleeps : (S.max_site_guests || 8);
     const label = isRv ? ['Pickup', 'Return'] : ['Check-in', 'Check-out'];
     // Keep the chosen dates in the address bar, so a refresh or a shared link keeps them.
     const keepInUrl = () => {
       const p = new URLSearchParams(location.search);
-      for (const [k, v] of [['start', st.start], ['end', st.end], ['guests', st.guests]]) v ? p.set(k, v) : p.delete(k);
+      for (const [k, v] of [['start', st.start], ['end', st.end], ['guests', st.guests], ['stay', st.mode === 'long' ? 'monthly' : ''], ['months', st.mode === 'long' ? st.months : '']]) v ? p.set(k, v) : p.delete(k);
       const qs = p.toString();
       history.replaceState(null, '', location.pathname + (qs ? '?' + qs : ''));
     };
@@ -299,7 +306,7 @@
     async function refreshQuote() {
       const box = $('#quoteBox', el), btn = $('#continueBtn', el);
       if (!box) return;
-      if (!st.start || !st.end) { st.quote = null; box.innerHTML = '<p class="small muted" style="margin:0">Select your dates to see the total price.</p>'; btn.disabled = true; updateBar(); return; }
+      if (!st.start || !st.end) { st.quote = null; box.innerHTML = `<p class="small muted" style="margin:0">${st.mode === 'long' ? 'Choose your move-in date to see the total price.' : 'Select your dates to see the total price.'}</p>`; btn.disabled = true; updateBar(); return; }
       const seq = ++st.seq;
       box.innerHTML = '<p class="small muted">Calculating…</p>';
       try {
@@ -331,10 +338,10 @@
       const [title, sub, btn] = [bar.querySelector('strong'), bar.querySelector('span'), bar.querySelector('button')];
       if (qt?.available && st.start && st.end) {
         title.textContent = `${money2(qt.total)} total`;
-        sub.textContent = `${qt.nights} night${qt.nights > 1 ? 's' : ''} · ${short(st.start)} – ${short(st.end)}`;
+        sub.textContent = `${stayLabel(qt.nights)} · ${short(st.start)} – ${short(st.end)}`;
         btn.textContent = st.step === 'details' ? 'Finish booking' : 'Continue';
       } else {
-        title.textContent = `${money(item.nightly_rate)} / night`;
+        title.textContent = st.mode === 'long' ? `${money(item.monthly_rate)} / month` : `${money(item.nightly_rate)} / night`;
         sub.textContent = qt && !qt.available ? 'Not available for these dates' : 'Add your dates to see the total';
         btn.textContent = 'Check dates';
       }
@@ -342,14 +349,23 @@
 
     function drawDates() {
       el.innerHTML = `
-        <div class="price">${money(item.nightly_rate)} <small>/ night</small></div>
-        <div class="small muted" style="margin-bottom:1rem">${[item.weekly_rate && money(item.weekly_rate) + ' / week', item.monthly_rate && money(item.monthly_rate) + ' / month', (item.min_nights || 1) + '-night minimum'].filter(Boolean).join(' · ')}</div>
+        <div class="price">${st.mode === 'long' ? `${money(item.monthly_rate)} <small>/ month</small>` : `${money(item.nightly_rate)} <small>/ night</small>`}</div>
+        <div class="small muted" style="margin-bottom:1rem">${[st.mode === 'long' && money(item.nightly_rate) + ' / night', item.weekly_rate && money(item.weekly_rate) + ' / week', st.mode !== 'long' && item.monthly_rate && money(item.monthly_rate) + ' / month', (item.min_nights || 1) + '-night minimum'].filter(Boolean).join(' · ')}</div>
+        ${canLong ? `<div class="tabs stay-tabs" role="tablist" aria-label="Length of stay"><button type="button" data-stay="dates" class="${st.mode === 'dates' ? 'active' : ''}">Nightly or weekly</button><button type="button" data-stay="long" class="${st.mode === 'long' ? 'active' : ''}">Monthly stay</button></div>` : ''}
+        ${st.mode === 'long' ? `
+        <div class="field"><label for="moveIn">Move-in date</label><input id="moveIn" type="date" min="${todayStr()}" value="${st.start || ''}"></div>
+        <div class="field"><label>How long would you like to stay?</label><div class="month-chips">${MONTH_CHOICES.map(m => `<button type="button" data-months="${m}" class="${m === st.months ? 'active' : ''}">${m === 12 ? '1 year' : `${m} month${m > 1 ? 's' : ''}`}</button>`).join('')}</div></div>
+        <div class="date-summary">
+          <div><span>Move-in</span><strong id="dStart">${st.start ? fmtDate(st.start, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Add date'}</strong></div>
+          <div><span>Move-out</span><strong id="dEnd">${st.end ? fmtDate(st.end, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Add date'}</strong></div>
+        </div>
+        <p class="small muted long-note">A month is 30 nights at ${money(item.monthly_rate)}. Staying longer than a year? <a href="/contact?subject=Long-term%20stay">Ask us about an annual lease</a>.</p>` : `
         <div id="cal"></div>
         <div class="date-summary">
           <div><span>${label[0]}</span><strong id="dStart">${st.start ? fmtDate(st.start, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Add date'}</strong></div>
           <div><span>${label[1]}</span><strong id="dEnd">${st.end ? fmtDate(st.end, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Add date'}</strong></div>
         </div>
-        <div class="date-meta"><span id="dNights"></span><button type="button" class="link-btn" id="clearDates">Clear dates</button></div>
+        <div class="date-meta"><span id="dNights"></span><button type="button" class="link-btn" id="clearDates">Clear dates</button></div>`}
         <div class="row" style="grid-template-columns:${isRv ? '1fr' : '1fr 1fr'}">
           <div class="field"><label for="guests">Guests</label><select id="guests">${Array.from({ length: maxGuests }, (_, i) => `<option ${i + 1 === st.guests ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></div>
           ${isRv ? '' : `<div class="field"><label for="rigLen">Rig length (ft)</label><input id="rigLen" type="number" min="10" max="80" placeholder="e.g. 32" value="${esc(st.rig_length)}"></div>`}
@@ -366,6 +382,27 @@
         el.innerHTML = `<div class="alert alert-warn">This ${isRv ? 'RV is in for service' : 'site is closed for maintenance'} and can’t be booked right now.</div><a class="btn btn-dark btn-block" href="/${isRv ? 'rentals' : 'sites'}">See other options</a>`;
         return;
       }
+      // Switching between a dated stay and a monthly stay starts the dates over.
+      $$('.stay-tabs button', el).forEach(b => b.onclick = () => {
+        if (b.dataset.stay === st.mode) return;
+        st.mode = b.dataset.stay; st.quote = null;
+        if (st.mode === 'long') st.end = st.start ? addDays(st.start, st.months * 30) : null; else st.start = st.end = null;
+        keepInUrl(); drawDates();
+      });
+      if (st.mode === 'long') {
+        const setLong = () => {
+          st.end = st.start ? addDays(st.start, st.months * 30) : null;
+          const show = d => d ? fmtDate(d, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Add date';
+          $('#dStart', el).textContent = show(st.start); $('#dEnd', el).textContent = show(st.end);
+          keepInUrl(); refreshQuote();
+        };
+        $('#moveIn', el).onchange = ev => { const v = ev.target.value; st.start = isDate(v) && v >= todayStr() ? v : null; setLong(); };
+        $$('.month-chips button', el).forEach(b => b.onclick = () => {
+          st.months = Number(b.dataset.months);
+          $$('.month-chips button', el).forEach(x => x.classList.toggle('active', x === b));
+          setLong();
+        });
+      } else {
       const showDates = () => {
         const n = st.start && st.end ? nightsBetween(st.start, st.end) : 0;
         $('#dNights', el).textContent = n ? `${n} night${n > 1 ? 's' : ''}` : '';
@@ -384,6 +421,7 @@
       });
       $('#clearDates', el).onclick = () => cal.clear();
       showDates();
+      }
       $('#guests', el).onchange = ev => { st.guests = Number(ev.target.value); keepInUrl(); };
       const rigCheck = () => {
         const len = Number(st.rig_length);
@@ -409,7 +447,7 @@
       el.innerHTML = `
         <button class="btn btn-ghost btn-sm" id="backBtn">← Change dates</button>
         <h3 style="margin:1rem 0 .25rem">Your trip</h3>
-        <p class="small muted" style="margin:0 0 .75rem">${esc(isRv ? item.name : 'Site ' + item.code)} · ${fmtDate(st.start, { month: 'short', day: 'numeric' })} – ${fmtDate(st.end, { month: 'short', day: 'numeric', year: 'numeric' })} · ${qt.nights} night${qt.nights > 1 ? 's' : ''} · ${st.guests} guest${st.guests > 1 ? 's' : ''}</p>
+        <p class="small muted" style="margin:0 0 .75rem">${esc(isRv ? item.name : 'Site ' + item.code)} · ${fmtDate(st.start, { month: 'short', day: 'numeric' })} – ${fmtDate(st.end, { month: 'short', day: 'numeric', year: 'numeric' })} · ${stayLabel(qt.nights)} · ${st.guests} guest${st.guests > 1 ? 's' : ''}</p>
         <div class="quote-line total" style="margin:0 0 1rem;border:0;padding:0"><span>Total</span><span>${money2(qt.total)}</span></div>
         <form id="bookForm" novalidate>
           <div id="formErr"></div>
@@ -435,7 +473,8 @@
           const res = await api('/bookings', {
             method: 'POST', body: {
               kind, item_id: item.id, start: st.start, end: st.end, guests: st.guests, addons: [...st.addons],
-              rig_length: st.rig_length, rig_type: st.rig_type, name: f.name, email: f.email, phone: f.phone, notes: f.notes, agree: !!f.agree
+              rig_length: st.rig_length, rig_type: st.rig_type, name: f.name, email: f.email, phone: f.phone,
+              notes: (st.mode === 'long' ? `[Monthly stay: ${stayLabel(qt.nights)}] ` : '') + (f.notes || ''), agree: !!f.agree
             }
           });
           sessionStorage.setItem('rf_email_' + res.booking.code, res.booking.customer_email);
@@ -469,6 +508,8 @@
     // RV sites lead the homepage: private sites first, those with a photo first, newest first.
     const openSites = lots.filter(l => l.status === 'active');
     const featuredSites = [...openSites].sort((a, b) => (isPrivate(b) - isPrivate(a)) || (Boolean(b.image_url) - Boolean(a.image_url)) || (b.id - a.id)).slice(0, 6);
+    const monthlySites = openSites.filter(l => l.monthly_rate > 0);
+    const fromMonthly = monthlySites.length ? Math.min(...monthlySites.map(l => l.monthly_rate)) : 0;
     const lotsForSale = saleList.filter(s => s.category === 'lot' && s.status !== 'sold').slice(0, 3);
     const t = todayStr();
     const title = esc(S.hero_title || '').replace(/(\S+)\.?$/, m => `<em>${m}</em>`);
@@ -513,6 +554,22 @@
         <div class="section-head"><div><span class="eyebrow">Park and stay</span><h2>Featured RV sites</h2>
           <p>Private, full-hookup RV sites you can book by the night, week or month.</p></div><a class="btn btn-ghost" href="/sites">View all ${openSites.length} RV sites</a></div>
         <div class="grid">${featuredSites.map(l => lotCard(l)).join('')}</div>
+      </div></section>` : ''}
+
+      ${monthlySites.length ? `<section class="block" style="padding-top:0"><div class="container">
+        <div class="longterm">
+          <div class="lt-copy">
+            <span class="eyebrow">Long-term stays</span>
+            <h2>Stay a month. Or the whole season.</h2>
+            <p>Park once and settle in. ${monthlySites.length} RV site${monthlySites.length === 1 ? '' : 's'} can be booked by the month, from ${money(fromMonthly)} a month, with no nightly rate adding up.</p>
+            <div class="lt-actions"><a class="btn btn-primary btn-lg" href="/sites">Find a monthly site</a><a class="btn btn-lg lt-ghost" href="/contact?subject=Long-term%20stay">Ask about a yearly lease</a></div>
+          </div>
+          <div class="lt-plans">
+            <div class="lt-plan"><strong>1 to 2 months</strong><span>Work contracts, travel nurses and trial runs</span></div>
+            <div class="lt-plan"><strong>3 to 6 months</strong><span>Snowbird season and longer projects</span></div>
+            <div class="lt-plan"><strong>9 to 12 months</strong><span>A year-round home base for your rig</span></div>
+          </div>
+        </div>
       </div></section>` : ''}
 
       <section class="block"${featuredSites.length ? ' style="padding-top:0"' : ''}><div class="container">
@@ -615,7 +672,7 @@
       el.textContent = '0'; requestAnimationFrame(tick);
     }
     const io = new IntersectionObserver(entries => { for (const e of entries) if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }, { rootMargin: '0px 0px -8% 0px' });
-    for (const group of $$('#app section.block .section-head, #app .grid, #app .pillars, #app .steps, #app .testimonials, #app .band, #app .split')) {
+    for (const group of $$('#app section.block .section-head, #app .grid, #app .pillars, #app .steps, #app .testimonials, #app .band, #app .split, #app .longterm')) {
       const items = group.matches('.grid, .pillars, .steps, .testimonials') ? [...group.children] : [group];
       items.forEach((el, i) => { el.classList.add('rise'); el.style.transitionDelay = `${Math.min(i, 5) * 70}ms`; io.observe(el); });
     }
@@ -701,8 +758,10 @@
         <span class="eyebrow">${l.campground_name ? `${esc(l.campground_name)} · ${esc(l.section)}` : 'Private RV site'}</span>
         <h3>${l.campground_name ? `Site ${esc(l.code)}` : esc(l.name || `Site ${l.code}`)}</h3>
         ${l.campground_location ? `<div class="meta">${esc(l.campground_location)}</div>` : ''}
-        <div class="specs"><span class="chip">${esc(l.site_type)}</span><span class="chip">Up to ${esc(l.max_length)} ft</span><span class="chip">${esc(l.amps)} amp</span>${l.min_nights > 1 ? `<span class="chip">${l.min_nights}-night min</span>` : ''}</div>
-        <div class="price-row"><div class="price">${money(l.nightly_rate)} <small>/ night</small></div><span class="small muted">${l.monthly_rate ? money(l.monthly_rate) + '/mo' : l.weekly_rate ? money(l.weekly_rate) + '/wk' : ''}</span></div>
+        <div class="specs"><span class="chip">${esc(l.site_type)}</span><span class="chip">Up to ${esc(l.max_length)} ft</span><span class="chip">${esc(l.amps)} amp</span>${l.monthly_rate && l.min_nights >= 28 ? '<span class="chip chip-ok">Monthly stays</span>' : l.min_nights > 1 ? `<span class="chip">${l.min_nights}-night min</span>` : ''}${l.monthly_rate && !(l.min_nights >= 28) ? '<span class="chip chip-ok">Monthly rate</span>' : ''}</div>
+        <div class="price-row">${l.monthly_rate && l.min_nights >= 28
+          ? `<div class="price">${money(l.monthly_rate)} <small>/ month</small></div><span class="small muted">${money(l.nightly_rate)}/night</span>`
+          : `<div class="price">${money(l.nightly_rate)} <small>/ night</small></div><span class="small muted">${l.monthly_rate ? money(l.monthly_rate) + '/mo' : l.weekly_rate ? money(l.weekly_rate) + '/wk' : ''}</span>`}</div>
       </div></a>`;
   }
   function campCard(c, q = {}) {

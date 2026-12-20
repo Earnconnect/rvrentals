@@ -166,7 +166,12 @@ async function computeQuote(kind, item, start, end, addonIds = [], { excludeId =
   const fees = kind === 'rv' ? round2(item.cleaning_fee) : 0;
   const tax = round2((base + addonsTotal + fees) * Number(settings.tax_rate || 0));
   const total = round2(base + addonsTotal + fees + tax);
-  const lines = [{ label: `${nights} night${nights > 1 ? 's' : ''} (avg $${(base / nights).toFixed(2)}/night)`, amount: base }];
+  // Sites with a monthly rate: a stay of 30 nights or more reads in months.
+  const months = kind === 'lot' && item.monthly_rate > 0 ? Math.floor(nights / 30) : 0, extraNights = nights - months * 30;
+  const stayLine = months
+    ? `${months} month${months > 1 ? 's' : ''} at $${Number(item.monthly_rate).toLocaleString('en-US')}/month${extraNights ? ` + ${extraNights} night${extraNights > 1 ? 's' : ''}` : ''}`
+    : `${nights} night${nights > 1 ? 's' : ''} (avg $${(base / nights).toFixed(2)}/night)`;
+  const lines = [{ label: stayLine, amount: base }];
   addons.forEach(a => lines.push({ label: a.name + (a.per === 'night' ? ` × ${nights}` : ''), amount: a.amount }));
   if (fees) lines.push({ label: 'Cleaning & prep fee', amount: fees });
   lines.push({ label: `Taxes (${(settings.tax_rate * 100).toFixed(1)}%)`, amount: tax });
