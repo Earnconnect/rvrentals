@@ -118,7 +118,7 @@
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   async function render() {
     const path = location.pathname.replace(/\/+$/, '') || '/';
-    document.body.classList.toggle('is-home', path === '/'); // the road-trip scenery is behind the homepage only
+    document.body.classList.toggle('is-home', path === '/'); // homepage-only decorations hang off this
     const query = location.search.slice(1);
     const q = Object.fromEntries(new URLSearchParams(query));
     $('#nav').classList.remove('open');
@@ -518,7 +518,10 @@
     const t = todayStr();
     const title = esc(S.hero_title || '').replace(/(\S+)\.?$/, m => `<em>${m}</em>`);
     app.innerHTML = `
+      <div class="scroll-bar" aria-hidden="true"></div>
       <section class="hero">
+        <div class="hero-sparks" aria-hidden="true">${[[8, 22, 0], [17, 58, 2.2], [26, 34, 4.1], [38, 70, 1.3], [47, 18, 3.4], [56, 48, .6], [64, 78, 5], [72, 28, 2.8], [80, 60, 1.8], [88, 38, 4.6], [93, 72, .9], [33, 86, 3.9]].map(([x, y, d]) => `<i style="left:${x}%;top:${y}%;animation-delay:-${d}s"></i>`).join('')}</div>
+        <svg class="hero-wave" viewBox="0 0 1440 60" preserveAspectRatio="none" aria-hidden="true"><path class="w1" d="M0 34c120-26 240-26 360 0s240 26 360 0 240-26 360 0 240 26 360 0 240-26 360 0 240 26 360 0 240-26 360 0v30H0z"/><path class="w2" d="M0 42c120-18 240-18 360 0s240 18 360 0 240-18 360 0 240 18 360 0 240-18 360 0 240 18 360 0 240-18 360 0v20H0z"/></svg>
         <div class="hero-bg">${photo('hero-lakeside', 'Motorhome parked on a lakeside campsite at golden hour', { large: true, eager: true })}</div>
         <div class="container"><div class="hero-copy reveal">
           <span class="eyebrow">RV sites · RV rentals · RV sales — ${esc(R.regionsLabel(S, true))}</span>
@@ -546,6 +549,14 @@
         <div class="trust-item"><span class="ico">${icon('key')}</span><div><strong>Own your spot</strong>Deeded RV lots & financing</div></div>
       </div></section>
 
+      <section class="roadtrip" aria-hidden="true">
+        <i class="rt-sun"></i><i class="rt-cloud"></i><i class="rt-cloud b"></i><i class="rt-cloud c"></i>
+        <svg class="rt-hills" viewBox="0 0 1440 120" preserveAspectRatio="none"><path d="M0 120V70c120-40 240-52 380-22 120 26 200 30 330-6 150-42 290-40 420 2 110 34 210 30 310-4v80z" fill="#DCEDE7"/><path d="M0 120V92c160-30 300-34 460-10 150 22 260 20 420-8 170-30 330-22 560 14v32z" fill="#C5E0D7"/></svg>
+        <span class="rt-tree" style="left:6%;--s:1"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:11%;--s:.72"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:27%;--s:.85"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:44%;--s:1.1"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:49%;--s:.7"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:63%;--s:.9"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:79%;--s:1.05"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:84%;--s:.75"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span><span class="rt-tree" style="left:94%;--s:.9"><svg viewBox="0 0 24 40"><path d="M12 2l9 15h-5l7 12H1l7-12H3z" fill="currentColor"/><rect x="10.5" y="29" width="3" height="9" fill="#7a5a3a"/></svg></span>
+        <div class="rt-rv"><svg viewBox="0 0 150 76" aria-hidden="true"><ellipse cx="74" cy="72" rx="62" ry="3.5" fill="rgba(10,43,39,.16)"/><circle class="rt-puff" cx="6" cy="58" r="5" fill="#cfd8d5"/><circle class="rt-puff b" cx="6" cy="58" r="5" fill="#cfd8d5"/><rect x="34" y="6" width="34" height="7" rx="3" fill="#E4F0EC" stroke="#0E3B36" stroke-width="2"/><rect x="10" y="12" width="108" height="48" rx="12" fill="#fff" stroke="#0E3B36" stroke-width="3"/><path d="M118 32h10a12 12 0 0 1 12 12v11a5 5 0 0 1-5 5h-17z" fill="#fff" stroke="#0E3B36" stroke-width="3" stroke-linejoin="round"/><path d="M122 37h6a7 7 0 0 1 7 7v3h-13z" fill="#BFE3DA"/><path d="M11.5 46h127" stroke="#E4572E" stroke-width="5"/><path d="M11.5 52h127" stroke="#F7A55B" stroke-width="2.5"/><rect x="20" y="21" width="24" height="15" rx="4.5" fill="#BFE3DA"/><rect x="50" y="21" width="24" height="15" rx="4.5" fill="#BFE3DA"/><rect x="84" y="21" width="18" height="37" rx="4.5" fill="#F7F4EE" stroke="#0E3B36" stroke-width="2.5"/><circle cx="88.5" cy="41" r="1.6" fill="#0E3B36"/><circle cx="138" cy="53" r="2.4" fill="#FFD08A"/><g class="rt-wheel"><circle cx="36" cy="62" r="10" fill="#13201E"/><circle cx="36" cy="62" r="4.8" fill="#E5DFD4"/><path d="M36 58v8M32 62h8" stroke="#13201E" stroke-width="1.8"/></g><g class="rt-wheel"><circle cx="104" cy="62" r="10" fill="#13201E"/><circle cx="104" cy="62" r="4.8" fill="#E5DFD4"/><path d="M104 58v8M100 62h8" stroke="#13201E" stroke-width="1.8"/></g></svg></div>
+        <i class="rt-road"></i>
+      </section>
+
       ${featuredSites.length ? `<section class="block"><div class="container">
         <div class="section-head"><div><span class="eyebrow">Park and stay</span><h2>Featured RV sites</h2>
           <p>Private, full-hookup RV sites you can book by the night, week or month.</p></div><a class="btn btn-ghost" href="/sites">View all ${openSites.length} RV sites</a></div>
@@ -567,6 +578,8 @@
           </div>
         </div>
       </div></section>` : ''}
+
+      <div class="home-marquee" aria-hidden="true"><div class="hm-band"><div class="hm-track">${[0, 1].map(() => `<span class="hm-group">${['Full hookups', '30 / 50 amp power', 'Monthly stays', 'Pull-through sites', 'Pet friendly', 'Private RV lots', 'Wi-Fi', 'Big-rig friendly', 'Lakefront views', 'Quiet nights'].map(w => `<span>${w}</span><svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 1.5l2.6 7.9 7.9 2.6-7.9 2.6-2.6 7.9-2.6-7.9-7.9-2.6 7.9-2.6z" fill="currentColor"/></svg>`).join('')}</span>`).join('')}</div></div></div>
 
       <section class="block"${featuredSites.length ? ' style="padding-top:0"' : ''}><div class="container">
         <div class="section-head"><div><span class="eyebrow">Three ways to RV with us</span><h2>Park it. Rent it. Own it.</h2></div>
@@ -656,6 +669,13 @@
     };
     draw('sites');
     homeMotion();
+    if (!home.barBound) {
+      home.barBound = true;
+      addEventListener('scroll', () => {
+        const bar = document.querySelector('.scroll-bar');
+        if (bar) bar.style.transform = `scaleX(${Math.min(1, scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight))})`;
+      }, { passive: true });
+    }
   }
   // Homepage motion: numbers count up, and sections rise into view as you scroll. Skipped when the visitor prefers less motion.
   function homeMotion() {
