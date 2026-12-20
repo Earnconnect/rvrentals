@@ -927,7 +927,7 @@ a.card.rise.in:hover { transform: translateY(-4px); transition-delay: 0s !import
 .site-scene .rt-road::after { top: 5px; background: repeating-linear-gradient(90deg, #fff 0 22px, transparent 22px 46px); }
 .site-scene .rt-rv { bottom: 6px; opacity: .62; }
 .site-scene .rt-sun { opacity: .92; }
-.legal-toc { background: rgba(255, 255, 255, .86); border: 1px solid var(--line); border-radius: 16px; padding: 1rem 1.1rem; }
 @media (max-width: 640px) { .site-scene .rt-hills { height: 24vh; } .site-scene .rt-sun { right: 7%; } }
 @media (max-width: 640px) { .site-scene .rt-cloud.b { display: none; } .site-scene .rt-rv { width: 88px; } }
+body:not(.is-home) .site-scene { display: none; } /* homepage only */
 @media print { .site-scene { display: none; } }

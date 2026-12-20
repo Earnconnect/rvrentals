@@ -118,6 +118,7 @@
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   async function render() {
     const path = location.pathname.replace(/\/+$/, '') || '/';
+    document.body.classList.toggle('is-home', path === '/'); // the road-trip scenery is behind the homepage only
     const query = location.search.slice(1);
     const q = Object.fromEntries(new URLSearchParams(query));
     $('#nav').classList.remove('open');
