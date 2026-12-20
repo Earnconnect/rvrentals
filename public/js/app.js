@@ -171,11 +171,77 @@
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const a = e.target.closest('a[href]');
     if (!a || a.target || a.hasAttribute('download')) return;
+    if (a.hasAttribute('data-book')) { e.preventDefault(); bookNow(); return; }
     const href = a.getAttribute('href');
     if (!href.startsWith('/') || href.startsWith('//') || /^\/(admin|api|uploads|img|css|js)(\/|$)/.test(href) || /\.[a-z0-9]+(\?|$)/i.test(href.split('?')[0])) return;
     e.preventDefault();
     navigate(href);
   });
+  // "Book now": pick what to book, when and for how long, then see what is open for exactly that stay.
+  function bookNow() {
+    if ($('.book-now')) return;
+    $('#nav').classList.remove('open');
+    const t = todayStr(), MONTHS = [1, 2, 3, 6, 9, 12, 24, 36, 60];
+    const st = { what: 'sites', stay: 'dates', months: 1 };
+    const wrap = document.createElement('div');
+    wrap.className = 'modal-backdrop book-now';
+    wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Book your stay">
+      <div class="modal-head"><h3>Book your stay</h3><button type="button" aria-label="Close" data-close>×</button></div>
+      <div class="modal-body">
+        <div class="tabs bn-what" role="tablist"><button type="button" data-what="sites" class="active">RV site</button><button type="button" data-what="rentals">RV rental</button></div>
+        <form id="bnForm" novalidate></form>
+      </div></div>`;
+    document.body.appendChild(wrap);
+    document.documentElement.style.overflow = 'hidden';
+    const form = $('#bnForm', wrap);
+    const close = () => { wrap.remove(); document.documentElement.style.overflow = ''; removeEventListener('keydown', onKey); };
+    const onKey = ev => { if (ev.key === 'Escape') close(); };
+    addEventListener('keydown', onKey);
+    wrap.addEventListener('mousedown', ev => { if (ev.target === wrap || ev.target.closest('[data-close]')) close(); });
+    const label = m => m % 12 === 0 ? `${m / 12} year${m > 12 ? 's' : ''}` : `${m} month${m > 1 ? 's' : ''}`;
+    const draw = () => {
+      const keep = formData(form);
+      if (st.what === 'rentals') {
+        form.innerHTML = `<p class="small muted bn-lead">Motorhomes, camper vans and towables, cleaned and road-checked before every trip.</p>
+          <div class="row"><div class="field"><label for="bnStart">Pickup</label><input id="bnStart" type="date" name="start" min="${t}" required></div>
+          <div class="field"><label for="bnEnd">Return</label><input id="bnEnd" type="date" name="end" min="${addDays(t, 1)}" required></div></div>
+          <div class="field"><label for="bnSleeps">Guests</label><select id="bnSleeps" name="sleeps">${[1, 2, 4, 6, 8].map(n => `<option value="${n}">${n}+</option>`).join('')}</select></div>
+          <div id="bnErr"></div>
+          <button class="btn btn-primary btn-block btn-lg">See available RVs</button>`;
+      } else {
+        form.innerHTML = `<div class="tabs stay-tabs" role="tablist"><button type="button" data-stay="dates" class="${st.stay === 'dates' ? 'active' : ''}">Nightly or weekly</button><button type="button" data-stay="long" class="${st.stay === 'long' ? 'active' : ''}">Monthly stay</button></div>
+          ${st.stay === 'long' ? `<div class="field"><label for="bnStart">Move-in date</label><input id="bnStart" type="date" name="start" min="${t}" required></div>
+          <div class="field"><label>How long would you like to stay?</label><div class="month-chips">${MONTHS.map(m => `<button type="button" data-months="${m}" class="${m === st.months ? 'active' : ''}">${label(m)}</button>`).join('')}</div></div>
+          <p class="small muted bn-lead" id="bnOut"></p>`
+          : `<div class="row"><div class="field"><label for="bnStart">Check-in</label><input id="bnStart" type="date" name="start" min="${t}" required></div>
+          <div class="field"><label for="bnEnd">Check-out</label><input id="bnEnd" type="date" name="end" min="${addDays(t, 1)}" required></div></div>`}
+          <div class="field"><label for="bnLen">Rig length (ft) <span class="muted">(optional)</span></label><input id="bnLen" type="number" name="len" min="10" max="80" placeholder="Any"></div>
+          <div id="bnErr"></div>
+          <button class="btn btn-primary btn-block btn-lg">See available RV sites</button>`;
+      }
+      for (const k of ['start', 'end', 'len', 'sleeps']) if (form[k] && keep[k]) form[k].value = keep[k];
+      const out = () => { const o = $('#bnOut', form); if (o) o.textContent = isDate(form.start.value) ? `Move-out: ${fmtDate(addDays(form.start.value, st.months * 30), { month: 'short', day: 'numeric', year: 'numeric' })}. Only the first month is due up front.` : 'Only the first month is due up front.'; };
+      form.start.onchange = () => {
+        if (form.end) { form.end.min = addDays(form.start.value || t, 1); if (form.start.value && form.end.value <= form.start.value) form.end.value = addDays(form.start.value, st.what === 'rentals' ? 3 : 2); }
+        out();
+      };
+      $$('[data-stay]', form).forEach(b => b.onclick = () => { st.stay = b.dataset.stay; draw(); });
+      $$('[data-months]', form).forEach(b => b.onclick = () => { st.months = Number(b.dataset.months); $$('[data-months]', form).forEach(x => x.classList.toggle('active', x === b)); out(); });
+      out();
+    };
+    $$('.bn-what button', wrap).forEach(b => b.onclick = () => { st.what = b.dataset.what; $$('.bn-what button', wrap).forEach(x => x.classList.toggle('active', x === b)); draw(); });
+    form.onsubmit = ev => {
+      ev.preventDefault();
+      const f = formData(form), fail = m => { $('#bnErr', form).innerHTML = `<div class="alert alert-error">${m}</div>`; };
+      if (!isDate(f.start) || f.start < t) return fail(st.what === 'sites' && st.stay === 'long' ? 'Please choose your move-in date.' : 'Please choose your dates.');
+      if (st.what === 'sites' && st.stay === 'long') { close(); return navigate('/sites' + qsOf({ start: f.start, end: addDays(f.start, st.months * 30), len: f.len, stay: 'monthly', months: st.months })); }
+      if (!isDate(f.end) || f.end <= f.start) return fail(`${st.what === 'rentals' ? 'Return' : 'Check-out'} must be after ${st.what === 'rentals' ? 'pickup' : 'check-in'}.`);
+      close();
+      navigate(`/${st.what}` + qsOf(st.what === 'rentals' ? { start: f.start, end: f.end, sleeps: f.sleeps } : { start: f.start, end: f.end, len: f.len }));
+    };
+    draw();
+    form.start.focus({ preventScroll: true });
+  }
   // Old #/ links (bookmarks, earlier emails) keep working.
   if (location.hash.startsWith('#' + '/')) { history.replaceState(null, '', location.hash.slice(1)); queueMicrotask(() => updateSeo()); }
   window.addEventListener('hashchange', () => { if (location.hash.startsWith('#' + '/')) navigate(location.hash.slice(1), { replace: true }); });
@@ -773,7 +839,7 @@
 
   // ---------------- RV sites & campgrounds ----------------
   const tileState = (l, len) => l.status !== 'active' ? 'maint' : len && l.max_length < len ? 'toosmall' : !l.available ? 'booked' : 'avail';
-  const stayQs = (q, extra = {}) => qsOf({ start: isDate(q.start) && isDate(q.end) && q.end > q.start ? q.start : '', end: isDate(q.start) && isDate(q.end) && q.end > q.start ? q.end : '', len: q.len, ...extra });
+  const stayQs = (q, extra = {}) => qsOf({ start: isDate(q.start) && isDate(q.end) && q.end > q.start ? q.start : '', end: isDate(q.start) && isDate(q.end) && q.end > q.start ? q.end : '', len: q.len, stay: q.stay === 'monthly' ? 'monthly' : '', months: q.stay === 'monthly' ? q.months : '', ...extra });
   const isPrivate = l => !l.campground_id;   // a standalone site, not part of a campground
   function lotCard(l, q = {}) {
     const st = tileState(l, Number(q.len) || 0), dated = isDate(q.start) && isDate(q.end);
