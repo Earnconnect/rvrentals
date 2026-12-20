@@ -303,11 +303,12 @@
     if (st.start && st.start < todayStr()) st.start = st.end = null;
     // Long-term stays: sites with a monthly rate can be booked by the month (a month is 30 nights).
     const canLong = !isRv && item.monthly_rate > 0;
-    const MONTH_CHOICES = [1, 2, 3, 6, 9, 12];
+    const MONTH_CHOICES = [1, 2, 3, 6, 9, 12, 24, 36, 60];
+    const monthsLabel = m => m % 12 === 0 ? `${m / 12} year${m > 12 ? 's' : ''}` : `${m} month${m > 1 ? 's' : ''}`;
     st.mode = canLong && ((item.min_nights || 1) >= 28 || q.stay === 'monthly') ? 'long' : 'dates';
     st.months = MONTH_CHOICES.includes(Number(q.months)) ? Number(q.months) : 1;
     if (st.mode === 'long') st.end = st.start ? addDays(st.start, st.months * 30) : null;
-    const stayLabel = n => st.mode === 'long' && n % 30 === 0 ? (n === 360 ? '1 year' : `${n / 30} month${n > 30 ? 's' : ''}`) : `${n} night${n > 1 ? 's' : ''}`;
+    const stayLabel = n => st.mode === 'long' && n % 30 === 0 ? monthsLabel(n / 30) : `${n} night${n > 1 ? 's' : ''}`;
     const maxGuests = isRv ? item.sleeps : (S.max_site_guests || 8);
     const label = isRv ? ['Pickup', 'Return'] : ['Check-in', 'Check-out'];
     // Keep the chosen dates in the address bar, so a refresh or a shared link keeps them.
@@ -375,12 +376,12 @@
         ${canLong ? `<div class="tabs stay-tabs" role="tablist" aria-label="Length of stay"><button type="button" data-stay="dates" class="${st.mode === 'dates' ? 'active' : ''}">Nightly or weekly</button><button type="button" data-stay="long" class="${st.mode === 'long' ? 'active' : ''}">Monthly stay</button></div>` : ''}
         ${st.mode === 'long' ? `
         <div class="field"><label for="moveIn">Move-in date</label><input id="moveIn" type="date" min="${todayStr()}" value="${st.start || ''}"></div>
-        <div class="field"><label>How long would you like to stay?</label><div class="month-chips">${MONTH_CHOICES.map(m => `<button type="button" data-months="${m}" class="${m === st.months ? 'active' : ''}">${m === 12 ? '1 year' : `${m} month${m > 1 ? 's' : ''}`}</button>`).join('')}</div></div>
+        <div class="field"><label>How long would you like to stay?</label><div class="month-chips">${MONTH_CHOICES.map(m => `<button type="button" data-months="${m}" class="${m === st.months ? 'active' : ''}">${monthsLabel(m)}</button>`).join('')}</div></div>
         <div class="date-summary">
           <div><span>Move-in</span><strong id="dStart">${st.start ? fmtDate(st.start, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Add date'}</strong></div>
           <div><span>Move-out</span><strong id="dEnd">${st.end ? fmtDate(st.end, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Add date'}</strong></div>
         </div>
-        <p class="small muted long-note">A month is 30 nights at ${money(item.monthly_rate)}. Staying longer than a year? <a href="/contact?subject=Long-term%20stay">Ask us about an annual lease</a>.</p>` : `
+        <p class="small muted long-note">A month is 30 nights at ${money(item.monthly_rate)}. Staying longer than 5 years? <a href="/contact?subject=Long-term%20stay">Ask us about a longer lease</a>.</p>` : `
         <div id="cal"></div>
         <div class="date-summary">
           <div><span>${label[0]}</span><strong id="dStart">${st.start ? fmtDate(st.start, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Add date'}</strong></div>
@@ -586,12 +587,13 @@
             <span class="eyebrow">Long-term stays</span>
             <h2>Stay a month. Or the whole season.</h2>
             <p>Park once and settle in. ${monthlySites.length} RV site${monthlySites.length === 1 ? '' : 's'} can be booked by the month, from ${money(fromMonthly)} a month, with no nightly rate adding up.</p>
-            <div class="lt-actions"><a class="btn btn-primary btn-lg" href="/sites">Find a monthly site</a><a class="btn btn-lg lt-ghost" href="/contact?subject=Long-term%20stay">Ask about a yearly lease</a></div>
+            <div class="lt-actions"><a class="btn btn-primary btn-lg" href="/sites">Find a monthly site</a><a class="btn btn-lg lt-ghost" href="/contact?subject=Long-term%20stay">Ask about a longer lease</a></div>
           </div>
           <div class="lt-plans">
             <div class="lt-plan"><strong>1 to 2 months</strong><span>Work contracts, travel nurses and trial runs</span></div>
             <div class="lt-plan"><strong>3 to 6 months</strong><span>Snowbird season and longer projects</span></div>
             <div class="lt-plan"><strong>9 to 12 months</strong><span>A year-round home base for your rig</span></div>
+            <div class="lt-plan"><strong>2, 3 or 5 years</strong><span>Settle in for the long haul at the same monthly rate</span></div>
           </div>
         </div>
       </div></section>` : ''}

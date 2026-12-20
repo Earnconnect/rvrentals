@@ -149,7 +149,9 @@ async function computeQuote(kind, item, start, end, addonIds = [], { excludeId =
   if (!isDate(start) || !isDate(end)) throw new HttpError(400, 'Please choose valid check-in and check-out dates.');
   const nights = nightsBetween(start, end);
   if (nights < 1) throw new HttpError(400, 'Check-out must be after check-in.');
-  if (nights > 365) throw new HttpError(400, 'Stays are limited to 365 nights. Contact us for annual leases.');
+  // RV sites with a monthly rate can be booked for up to 5 years (60 months of 30 nights); everything else up to a year.
+  const maxNights = kind === 'lot' && item.monthly_rate > 0 ? 1800 : 365;
+  if (nights > maxNights) throw new HttpError(400, maxNights > 365 ? 'Stays are limited to 5 years. Contact us for a longer lease.' : 'Stays are limited to 365 nights. Contact us for annual leases.');
   if (!ignoreMin && start < todayStr()) throw new HttpError(400, 'Check-in date is in the past.');
   if (!ignoreMin && nights < (item.min_nights || 1)) throw new HttpError(400, `This ${kind === 'rv' ? 'RV' : 'site'} has a ${item.min_nights}-night minimum.`);
 
