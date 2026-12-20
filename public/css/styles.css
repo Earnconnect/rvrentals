@@ -909,7 +909,7 @@ a.card.rise.in:hover { transform: translateY(-4px); transition-delay: 0s !import
 /* first month due up front on monthly stays */
 .quote-line.due-now { font-weight: 700; color: var(--palm-2); background: var(--palm-soft); border-radius: 10px; padding: .55rem .7rem; margin-top: .5rem; border: 0; }
 
-/* ---------- homepage decorations: sparks, wave, ribbon, patterns, squiggles ---------- */
+/* ---------- homepage decorations: sparks, wave, patterns ---------- */
 .scroll-bar { position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 300; background: linear-gradient(90deg, var(--sun), var(--gold)); transform: scaleX(0); transform-origin: 0 50%; pointer-events: none; }
 
 /* hero: drifting fireflies, shimmering headline word, a wave into the page */
@@ -944,10 +944,6 @@ body.is-home section.block:nth-of-type(even)::after { left: auto; right: -200px;
 @keyframes dotDrift { 50% { transform: translate(-8px, 8px); } }
 @keyframes blobFloat { 50% { transform: translate(34px, -26px) scale(1.08); } }
 
-/* section headings: a hand-drawn squiggle that draws itself in */
-.section-head h2::after { content: ''; display: block; width: 132px; max-width: 60%; height: 10px; margin-top: .45rem; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 132 10' fill='none'%3E%3Cpath d='M2 6c9-6 13 5 22 0s13-6 22 0 13 5 22 0 13-6 22 0 13 5 22 0 11-4 18-1' stroke='%23F7A55B' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E") left center / 132px 10px no-repeat; transition: width .9s var(--ease) .25s; }
-.section-head.rise h2::after { width: 0; }
-.section-head.rise.in h2::after { width: 132px; }
 
 /* cards and pillars: a little more life on hover */
 body.is-home .card:hover .media img { transform: scale(1.06); }
@@ -1056,7 +1052,6 @@ a.card:hover .chip.chip-ok { transform: translateY(-1px); }
   body.is-home #app .grid::-webkit-scrollbar, body.is-home #app .testimonials::-webkit-scrollbar { display: none; }
   body.is-home #app .grid > *, body.is-home #app .testimonials > * { flex: 0 0 84%; scroll-snap-align: start; }
   body.is-home #app .grid > :only-child, body.is-home #app .testimonials > :only-child { flex-basis: 100%; }
-  body.is-home .section-head h2::before { content: none; }
   body.is-home .section-head:has(+ .grid) p::after, body.is-home .section-head:has(+ .testimonials) p::after { content: ' Swipe to see more.'; color: var(--palm-2); font-weight: 600; }
 
   /* long-term band */
