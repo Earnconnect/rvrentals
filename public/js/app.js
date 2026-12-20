@@ -49,6 +49,8 @@
   };
   const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
   const banner = (eyebrow, title, text, key) => `<section class="page-banner">${photo(key, '', { large: true, eager: true })}
+    <div class="hero-sparks" aria-hidden="true">${[[12, 30, 0], [24, 66, 2.2], [37, 22, 4.1], [49, 58, 1.3], [61, 30, 3.4], [72, 70, .6], [83, 40, 5], [92, 62, 2.8]].map(([x, y, d]) => `<i style="left:${x}%;top:${y}%;animation-delay:-${d}s"></i>`).join('')}</div>
+    <svg class="hero-wave sand" viewBox="0 0 1440 60" preserveAspectRatio="none" aria-hidden="true"><path class="w1" d="M0 34c120-26 240-26 360 0s240 26 360 0 240-26 360 0 240 26 360 0 240-26 360 0 240 26 360 0 240-26 360 0v30H0z"/><path class="w2" d="M0 42c120-18 240-18 360 0s240 18 360 0 240-18 360 0 240 18 360 0 240-18 360 0 240 18 360 0 240-18 360 0v20H0z"/></svg>
     <div class="container"><span class="eyebrow">${eyebrow}</span><h1>${title}</h1>${text ? `<p>${text}</p>` : ''}</div></section>`;
   const assurance = () => `<div class="assurance">
     <div>${icon('lock')}Secure booking · instant confirmation code</div>
@@ -114,6 +116,21 @@
     [/^\/legal(?:\/([a-z-]+))?$/, legal]
   ];
   let lastPath = null;
+  // Thin progress line across the top of every page.
+  addEventListener('scroll', () => {
+    const bar = document.querySelector('.scroll-bar');
+    if (bar) bar.style.transform = `scaleX(${Math.min(1, scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight))})`;
+  }, { passive: true });
+  // Cards, reviews, questions and headings rise into view on the inner pages (the homepage has its own version).
+  function pageMotion() {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) return;
+    const io = new IntersectionObserver(entries => { for (const e of entries) if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }, { rootMargin: '0px 0px -6% 0px' });
+    for (const group of $$('#app .grid, #app .testimonials, #app .faq, #app .section-head, #app .filters, #app .legal-doc, #app .spec-grid')) {
+      const items = group.matches('.grid, .testimonials, .faq') ? [...group.children] : [group];
+      items.forEach((el, i) => { if (el.classList.contains('rise')) return; el.classList.add('rise'); el.style.transitionDelay = `${Math.min(i, 5) * 60}ms`; io.observe(el); });
+    }
+    setTimeout(() => $$('#app .rise:not(.in)').forEach(el => { if (el.getBoundingClientRect().top < innerHeight) el.classList.add('in'); }), 1200);
+  }
   // Every page opens at the top: don't let the browser restore an old scroll position on reload or Back.
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   async function render() {
@@ -136,6 +153,7 @@
         catch (e) { app.innerHTML = `<div class="container loading"><h2>Something went wrong</h2><p>${esc(e.message)}</p><a class="btn btn-dark" href="/">Back home</a></div>`; }
         // The page's height changes once it renders, so make sure it starts at the top (links to a #section are left alone).
         if ((first || !samePage) && !location.hash) window.scrollTo(0, 0);
+        if (path !== '/' && (first || !samePage)) pageMotion();
         return;
       }
     }
@@ -518,7 +536,6 @@
     const t = todayStr();
     const title = esc(S.hero_title || '').replace(/(\S+)\.?$/, m => `<em>${m}</em>`);
     app.innerHTML = `
-      <div class="scroll-bar" aria-hidden="true"></div>
       <section class="hero">
         <div class="hero-sparks" aria-hidden="true">${[[8, 22, 0], [17, 58, 2.2], [26, 34, 4.1], [38, 70, 1.3], [47, 18, 3.4], [56, 48, .6], [64, 78, 5], [72, 28, 2.8], [80, 60, 1.8], [88, 38, 4.6], [93, 72, .9], [33, 86, 3.9]].map(([x, y, d]) => `<i style="left:${x}%;top:${y}%;animation-delay:-${d}s"></i>`).join('')}</div>
         <svg class="hero-wave" viewBox="0 0 1440 60" preserveAspectRatio="none" aria-hidden="true"><path class="w1" d="M0 34c120-26 240-26 360 0s240 26 360 0 240-26 360 0 240 26 360 0 240-26 360 0 240 26 360 0 240-26 360 0v30H0z"/><path class="w2" d="M0 42c120-18 240-18 360 0s240 18 360 0 240-18 360 0 240 18 360 0 240-18 360 0 240 18 360 0 240-18 360 0v20H0z"/></svg>
@@ -669,13 +686,6 @@
     };
     draw('sites');
     homeMotion();
-    if (!home.barBound) {
-      home.barBound = true;
-      addEventListener('scroll', () => {
-        const bar = document.querySelector('.scroll-bar');
-        if (bar) bar.style.transform = `scaleX(${Math.min(1, scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight))})`;
-      }, { passive: true });
-    }
   }
   // Homepage motion: numbers count up, and sections rise into view as you scroll. Skipped when the visitor prefers less motion.
   function homeMotion() {
