@@ -935,16 +935,6 @@ body.is-home .trust-item:nth-child(3) .ico { animation-delay: -1.8s; }
 body.is-home .trust-item:nth-child(4) .ico { animation-delay: -2.7s; }
 @keyframes icoBob { 50% { transform: translateY(-4px) rotate(-4deg); } }
 
-/* moving ribbon */
-.home-marquee { overflow: hidden; padding: .9rem 0; margin: 0 0 clamp(2.5rem, 6vw, 4.5rem); }
-.hm-band { background: var(--palm); color: #fff; transform: rotate(-1.1deg) scale(1.03); box-shadow: 0 14px 30px -18px rgba(10, 43, 39, .7); border-block: 2px solid var(--gold); }
-.hm-track { display: flex; width: max-content; animation: hmSlide 42s linear infinite; }
-.home-marquee:hover .hm-track { animation-play-state: paused; }
-.hm-group { display: flex; align-items: center; gap: 1.6rem; padding: .8rem .8rem; font-family: var(--display); font-size: clamp(1rem, 1.5vw, 1.25rem); font-weight: 500; letter-spacing: .01em; white-space: nowrap; }
-.hm-group svg { color: var(--gold); flex: none; animation: starSpin 9s linear infinite; }
-@keyframes hmSlide { to { transform: translateX(-50%); } }
-@keyframes starSpin { to { transform: rotate(360deg); } }
-
 /* sections: dot pattern in one corner, a soft floating glow in the other */
 body.is-home section.block { position: relative; isolation: isolate; overflow: clip; }
 body.is-home section.block::before { content: ''; position: absolute; z-index: -1; top: 1.25rem; right: max(.5rem, calc(50% - 700px)); width: 210px; height: 150px; background-image: radial-gradient(circle, rgba(23, 105, 93, .34) 1.5px, transparent 1.7px); background-size: 18px 18px; -webkit-mask-image: linear-gradient(225deg, #000, transparent 75%); mask-image: linear-gradient(225deg, #000, transparent 75%); animation: dotDrift 12s ease-in-out infinite; }
@@ -991,7 +981,6 @@ body.is-home .band.photo::after { content: ''; position: absolute; z-index: -1; 
 @media (max-width: 760px) {
   body.is-home section.block::before { width: 130px; height: 100px; opacity: .7; }
   body.is-home section.block::after { width: 280px; height: 280px; }
-  .hm-group { gap: 1.1rem; }
 }
 
 /* ---------- inner pages: banner motion, patterns, hover touches, footer wave ---------- */

@@ -596,8 +596,6 @@
         </div>
       </div></section>` : ''}
 
-      <div class="home-marquee" aria-hidden="true"><div class="hm-band"><div class="hm-track">${[0, 1].map(() => `<span class="hm-group">${['Full hookups', '30 / 50 amp power', 'Monthly stays', 'Pull-through sites', 'Pet friendly', 'Private RV lots', 'Wi-Fi', 'Big-rig friendly', 'Lakefront views', 'Quiet nights'].map(w => `<span>${w}</span><svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 1.5l2.6 7.9 7.9 2.6-7.9 2.6-2.6 7.9-2.6-7.9-7.9-2.6 7.9-2.6z" fill="currentColor"/></svg>`).join('')}</span>`).join('')}</div></div></div>
-
       <section class="block"${featuredSites.length ? ' style="padding-top:0"' : ''}><div class="container">
         <div class="section-head"><div><span class="eyebrow">Three ways to RV with us</span><h2>Park it. Rent it. Own it.</h2></div>
           <p>One local team for the whole journey — from your first weekend trip to a lot of your own by the lake.</p></div>
