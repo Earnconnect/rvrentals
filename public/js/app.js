@@ -596,7 +596,7 @@
     const featured = (active.filter(r => r.featured).length ? active.filter(r => r.featured) : active).slice(0, 3);
     // RV sites lead the homepage: private sites first, those with a photo first, newest first.
     const openSites = lots.filter(l => l.status === 'active');
-    const featuredSites = [...openSites].sort((a, b) => (isPrivate(b) - isPrivate(a)) || (Boolean(b.image_url) - Boolean(a.image_url)) || (b.id - a.id)).slice(0, 6);
+    const featuredSites = [...openSites].sort((a, b) => (Number(Boolean(b.featured)) - Number(Boolean(a.featured))) || (isPrivate(b) - isPrivate(a)) || (Boolean(b.image_url) - Boolean(a.image_url)) || (b.id - a.id)).slice(0, 6);
     const monthlySites = openSites.filter(l => l.monthly_rate > 0);
     const fromMonthly = monthlySites.length ? Math.min(...monthlySites.map(l => l.monthly_rate)) : 0;
     const lotsForSale = saleList.filter(s => s.category === 'lot' && s.status !== 'sold').slice(0, 3);
@@ -843,7 +843,8 @@
   const isPrivate = l => !l.campground_id;   // a standalone site, not part of a campground
   function lotCard(l, q = {}) {
     const st = tileState(l, Number(q.len) || 0), dated = isDate(q.start) && isDate(q.end);
-    const badge = { maint: '<span class="badge warn">Closed for maintenance</span>', toosmall: `<span class="badge gray">Fits up to ${l.max_length} ft</span>`, booked: `<span class="badge gray">${dated ? 'Booked for your dates' : 'Occupied tonight'}</span>`, avail: '' }[st];
+    const star = l.featured ? '<span class="badge sun">Featured</span>' : '';
+    const badge = { maint: '<span class="badge warn">Closed for maintenance</span>', toosmall: `<span class="badge gray">Fits up to ${l.max_length} ft</span>`, booked: `<span class="badge gray">${dated ? 'Booked for your dates' : 'Occupied tonight'}</span>`, avail: star }[st];
     return `<a class="card ${st === 'avail' ? '' : 'unavailable'}" href="/sites/${l.id}${stayQs(q)}">${badge}
       <div class="media">${art('lot', l)}</div>
       <div class="content">
@@ -877,7 +878,7 @@
       ${states.length > 1 ? `<div class="field"><label>State</label><select name="state"><option value="">All states</option>${states.map(c => `<option value="${c}" ${c === q.state ? 'selected' : ''}>${esc(R.STATES[c])}</option>`).join('')}</select></div>` : ''}
       ${camps.length > 1 ? `<div class="field"><label>Campground</label><select name="campground"><option value="">All campgrounds</option>${camps.map(c => `<option value="${c.id}" ${String(c.id) === q.campground ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>` : ''}
       ${sections.length > 1 ? `<div class="field"><label>Section</label><select name="section"><option value="">All sections</option>${sections.map(s => `<option ${s === q.section ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></div>` : ''}
-      <div class="field"><label>Sort</label><select name="sort">${[['', 'Recommended'], ['price', 'Price: low to high'], ['price-desc', 'Price: high to low'], ['length', 'Longest sites']].map(([v, l]) => `<option value="${v}" ${v === (q.sort || '') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="field"><label>Sort</label><select name="sort">${[['', 'Featured, then newest'], ['price', 'Price: low to high'], ['price-desc', 'Price: high to low'], ['length', 'Longest sites']].map(([v, l]) => `<option value="${v}" ${v === (q.sort || '') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <button type="button" class="btn btn-ghost" id="clearF">Clear</button>
     </form>`;
   }
@@ -894,6 +895,9 @@
   function sortLots(list, q) {
     const len = Number(q.len) || 0;
     const out = [...list];
+    // Default order: featured sites first, then the most recently added or updated.
+    const fresh = l => String(l.updated_at || l.created_at || '');
+    if (!q.sort) out.sort((a, b) => (Number(Boolean(b.featured)) - Number(Boolean(a.featured))) || fresh(b).localeCompare(fresh(a)) || (b.id - a.id));
     if (q.sort === 'price') out.sort((a, b) => a.nightly_rate - b.nightly_rate);
     if (q.sort === 'price-desc') out.sort((a, b) => b.nightly_rate - a.nightly_rate);
     if (q.sort === 'length') out.sort((a, b) => b.max_length - a.max_length);

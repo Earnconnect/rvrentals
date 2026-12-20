@@ -750,6 +750,7 @@ const SCHEMAS = {
       { key: 'nightly_rate', label: 'Nightly rate ($)', type: 'real', required: true }, { key: 'weekly_rate', label: 'Weekly rate ($)', type: 'real' },
       { key: 'monthly_rate', label: 'Monthly rate ($)', type: 'real' }, { key: 'min_nights', label: 'Minimum nights', type: 'int' },
       { key: 'status', label: 'Status', type: 'select', options: ['active', 'maintenance', 'closed'] },
+      { key: 'featured', label: 'Featured (shown first on the RV sites page and the home page)', type: 'bool' },
       { key: 'photos', label: 'Photos', type: 'images' },
       { key: 'description', label: 'Description', type: 'textarea' },
       { key: 'features', label: 'Features (one per line)', type: 'list' },
@@ -1087,6 +1088,7 @@ for (const [resource, schema] of Object.entries(SCHEMAS)) {
     const rec = await buildRecord(schema, req.body || {}, false);
     if (resource === 'lots' && !rec.campground_id && !rec.location) throw new HttpError(400, 'A standalone site needs its city and state (e.g. Oro Valley, AZ).');
     if (resource === 'sales' && rec.status === 'sold') rec.sold_at = todayStr();
+    if (resource === 'lots') rec.updated_at = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const keys = Object.keys(rec);
     try {
       const r = await db.prepare(`INSERT INTO ${resource} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(...keys.map(k => rec[k]));
@@ -1107,6 +1109,8 @@ for (const [resource, schema] of Object.entries(SCHEMAS)) {
       if (rec.status === 'sold' && existing.status !== 'sold') rec.sold_at = todayStr();
       if (rec.status && rec.status !== 'sold') rec.sold_at = null;
     }
+    // Saving an RV site moves it up the "newest" order on the RV sites page.
+    if (resource === 'lots' && Object.keys(rec).length) rec.updated_at = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const keys = Object.keys(rec);
     if (keys.length) {
       try {

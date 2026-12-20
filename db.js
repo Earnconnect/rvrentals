@@ -92,6 +92,8 @@ CREATE TABLE IF NOT EXISTS lots (
   features TEXT DEFAULT '[]',
   image_url TEXT,
   status TEXT DEFAULT 'active',
+  featured INTEGER DEFAULT 0,
+  updated_at TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   UNIQUE (campground_id, code)
 );
@@ -519,6 +521,8 @@ const LOTS_COLS_SQL = `  section TEXT NOT NULL,
   features TEXT DEFAULT '[]',
   image_url TEXT,
   status TEXT DEFAULT 'active',
+  featured INTEGER DEFAULT 0,
+  updated_at TEXT,
   created_at TEXT DEFAULT (datetime('now')),
   UNIQUE (campground_id, code)
 );`;
@@ -539,6 +543,9 @@ export async function initSchema() {
   // First month due up front on stays longer than a month (0 = the whole total is due as usual).
   if (!await hasColumn('bookings', 'due_now')) await db.exec('ALTER TABLE bookings ADD COLUMN due_now REAL DEFAULT 0');
   if (!await hasColumn('bookings', 'hold_warned_at')) await db.exec('ALTER TABLE bookings ADD COLUMN hold_warned_at TEXT');
+  // RV sites: a "featured" tick (shown first) and when the listing was last saved (newest first after that).
+  if (!await hasColumn('lots', 'featured')) await db.exec('ALTER TABLE lots ADD COLUMN featured INTEGER DEFAULT 0');
+  if (!await hasColumn('lots', 'updated_at')) await db.exec('ALTER TABLE lots ADD COLUMN updated_at TEXT');
   // Link a listing was imported from (staff only; used to spot duplicate imports).
   for (const t of ['rvs', 'lots', 'sales']) if (!await hasColumn(t, 'source_url')) await db.exec(`ALTER TABLE ${t} ADD COLUMN source_url TEXT`);
   // Standalone RV sites (no campground) carry their own name, location, address and amenities.
