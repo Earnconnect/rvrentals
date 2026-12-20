@@ -837,3 +837,46 @@ html.chat-locked, html.chat-locked body { overflow: hidden; }
 @media (max-width: 640px) { .bk-top { grid-template-columns: minmax(0, 1fr); } .modal-body { padding: 1.1rem; } }
 .dl dd, .quote-line span { min-width: 0; overflow-wrap: anywhere; }
 .quote-line span:last-child { white-space: nowrap; overflow-wrap: normal; }
+
+/* ---------- homepage: glass hero, road-trip strip, scroll reveals ---------- */
+.hero .search-card { border: 1px solid rgba(255, 255, 255, .65); border-radius: 26px; box-shadow: 0 34px 70px -22px rgba(4, 20, 18, .6), 0 2px 6px rgba(4, 20, 18, .12); }
+.hero-stats { display: inline-grid; grid-auto-flow: column; gap: 0; margin-top: 1.5rem; padding: .35rem; border-radius: 20px; background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .2); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.hero-stats div { padding: .6rem 1.2rem; border-left: 1px solid rgba(255, 255, 255, .16); color: rgba(255, 255, 255, .82); }
+.hero-stats div:first-child { border-left: 0; }
+.hero-stats strong { font-variant-numeric: tabular-nums; }
+.trust-item .ico { transition: transform .3s var(--ease); }
+.trust-item:hover .ico { transform: translateY(-3px) rotate(-4deg); }
+
+.roadtrip { position: relative; height: clamp(120px, 15vw, 190px); overflow: hidden; background: linear-gradient(180deg, #fff 0%, #FDF4E7 60%, #F9EFDF 100%); }
+.rt-sun { position: absolute; right: 13%; top: 16%; width: clamp(30px, 3.4vw, 48px); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle at 40% 40%, #FFDDA6, #F7A55B); animation: rtGlow 4s ease-in-out infinite; }
+.rt-cloud { position: absolute; top: 20%; right: -90px; width: 64px; height: 18px; border-radius: 999px; background: #fff; box-shadow: 0 2px 8px rgba(19, 32, 30, .05); animation: rtDrift 46s linear infinite; }
+.rt-cloud::before { content: ''; position: absolute; left: 14px; top: -11px; width: 28px; height: 28px; border-radius: 50%; background: #fff; }
+.rt-cloud.b { top: 38%; width: 46px; height: 14px; opacity: .9; animation-duration: 62s; animation-delay: -24s; }
+.rt-cloud.c { top: 10%; width: 52px; height: 15px; opacity: .8; animation-duration: 74s; animation-delay: -50s; }
+.rt-hills { position: absolute; left: 0; bottom: 12px; width: 100%; height: 62%; }
+.rt-tree { position: absolute; bottom: 14px; width: clamp(14px, 1.7vw, 24px); color: #17695D; transform: scale(var(--s, 1)); transform-origin: bottom center; opacity: .9; }
+.rt-tree svg { display: block; width: 100%; }
+.rt-road { position: absolute; left: 0; right: 0; bottom: 0; height: 16px; background: #223532; }
+.rt-road::after { content: ''; position: absolute; left: 0; right: 0; top: 7px; height: 2px; background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .75) 0 22px, transparent 22px 46px); }
+.rt-rv { position: absolute; left: 0; bottom: 7px; width: clamp(104px, 12vw, 168px); animation: rtDrive 26s linear -7s infinite; will-change: transform; }
+.rt-rv svg { display: block; width: 100%; overflow: visible; animation: rtBob .5s ease-in-out infinite; }
+.rt-wheel, .rt-puff { transform-box: fill-box; transform-origin: center; }
+.rt-wheel { animation: spin .6s linear infinite; }
+.rt-puff { opacity: 0; animation: rtPuff 1.3s ease-out infinite; }
+.rt-puff.b { animation-delay: .65s; }
+@keyframes rtDrive { from { transform: translateX(-22vw); } to { transform: translateX(104vw); } }
+@keyframes rtBob { 50% { transform: translateY(-1.5px) rotate(-.5deg); } }
+@keyframes rtPuff { 0% { opacity: .8; transform: translate(0, 0) scale(.4); } 100% { opacity: 0; transform: translate(-22px, -12px) scale(1.6); } }
+@keyframes rtDrift { to { transform: translateX(calc(-100vw - 200px)); } }
+@keyframes rtGlow { 0%, 100% { box-shadow: 0 0 0 8px rgba(247, 165, 91, .16), 0 0 0 20px rgba(247, 165, 91, .07); } 50% { box-shadow: 0 0 0 13px rgba(247, 165, 91, .12), 0 0 0 30px rgba(247, 165, 91, .05); } }
+/* With less motion, the RV is parked mid-road instead of driving. */
+@media (prefers-reduced-motion: reduce) { .rt-rv { left: 18%; } }
+
+.rise { opacity: 0; transform: translateY(22px); transition: opacity .7s var(--ease), transform .7s var(--ease); }
+.rise.in { opacity: 1; transform: none; }
+a.card.rise.in:hover { transform: translateY(-4px); transition-delay: 0s !important; }
+@media (max-width: 640px) {
+  .hero-stats { display: grid; grid-auto-flow: row; grid-template-columns: 1fr 1fr; width: 100%; }
+  .hero-stats div { border-left: 0; padding: .55rem .9rem; }
+  .rt-sun { right: 8%; }
+}
