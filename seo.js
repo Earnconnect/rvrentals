@@ -5,7 +5,17 @@ import { db, getSettings } from './db.js';
 import './public/js/regions.js';
 const R = globalThis.RFRegions;
 
-const BASE_URL = () => (process.env.BASE_URL || `http://localhost:${Number(process.env.PORT) || 3000}`).replace(/\/$/, '');
+const ENV_URL = () => (process.env.BASE_URL || `http://localhost:${Number(process.env.PORT) || 3000}`).replace(/\/$/, '');
+// The address search engines should index. When the bare domain redirects to www, visitors only ever reach the www host,
+// so canonical URLs and the sitemap must use it too; otherwise every URL handed to Google would be a redirect.
+let SITE = '';
+export function noteHost(host) {
+  try {
+    const base = new URL(ENV_URL()), h = String(host || '').split(',')[0].trim().toLowerCase();
+    if (base.protocol === 'https:' && h === 'www.' + base.hostname) SITE = 'https://' + h;
+  } catch { /* keep the configured address */ }
+}
+const BASE_URL = () => SITE || ENV_URL();
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => '$' + Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
 const parse = (s, d = []) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
@@ -65,6 +75,12 @@ const pads = () => db.prepare(`SELECT l.*, c.name AS camp_name, COALESCE(c.locat
   WHERE l.status != 'closed' AND (l.campground_id IS NULL OR c.status = 'active') ORDER BY l.campground_id IS NOT NULL, c.sort_order, c.name, l.code`).all();
 // "RV Site A-01 — STAYCAMPRV Resort", or a standalone site's own listing name.
 const padName = x => x.camp_name ? `RV Site ${x.code} at ${x.camp_name}` : (x.name || `RV Site ${x.code}${x.camp_location ? ' in ' + x.camp_location : ''}`);
+// Standalone private lots (not part of a campground), and the states they are in.
+const where = x => x.camp_location || x.location || '';
+const stateOf = x => { const m = where(x).match(/,\s*([A-Za-z .]+)$/); const v = m ? m[1].trim() : ''; return /^[A-Za-z]{2}$/.test(v) ? v.toUpperCase() : (Object.entries(R.STATES).find(([, n]) => n.toLowerCase() === v.toLowerCase()) || [''])[0]; };
+const lotStates = l => [...new Set(l.map(stateOf).filter(Boolean))].sort();
+const rateNote = x => x.monthly_rate ? `${money(x.monthly_rate)}/month` : `${money(x.nightly_rate)}/night`;
+const hasPlace = x => { const city = where(x).split(/[,/]/)[0].trim().toLowerCase(); return !!city && String(x.name || '').toLowerCase().includes(city); };
 const listings = () => db.prepare(`SELECT * FROM sales WHERE status != 'sold' OR sold_at >= date('now', '-60 days')
   ORDER BY CASE status WHEN 'available' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, featured DESC, created_at DESC`).all();
 
@@ -78,15 +94,18 @@ export async function seoFor(pathname, search = '') {
 
   if (p === '/') {
     const r = (await rvs()).filter(x => x.status === 'active'), c = await camps();
+    const lots = (await pads()).filter(x => x.status === 'active'), st = lotStates(lots);
     return {
       ...base,
-      title: s.seo_title || `${b.short} — RV Rentals & Campgrounds in ${R.regionsLabel(s, true)}`,
-      description: s.seo_description || clip(`RV rentals, full-hookup RV sites and RVs for sale in ${R.regionsLabel(s)}. Headquartered in ${R.STATES[R.hqCode(s)] || 'Florida'}. Book online with ${b.short}.`, 160),
+      title: s.seo_title || `${b.short} — Monthly RV Lots & RV Sites for Rent, RV Rentals`,
+      description: s.seo_description || clip(`Private RV lots and full-hookup RV sites for rent by the month, week or night${st.length ? ' in ' + st.join(', ') : ''}. RV rentals and RVs for sale too. Book online with ${b.short}.`, 160),
       jsonld: [organization(b), website(b)],
       body: section(`${b.short}: RV rentals, RV sites and campgrounds in ${R.regionsLabel(s)}`, s.hero_subtitle, [
         ...R.locationsFrom(s).map(l => [`${l.name}${l.hq ? ' (headquarters)' : l.role === 'Branch' ? ' branch' : ''}`, `/locations/${l.slug}`, l.blurb]),
         ['RV rentals', '/rentals', `${r.length} motorhomes, camper vans and travel trailers`],
         ...c.map(x => [x.name, `/sites/park/${x.id}`, `${x.pads} RV sites in ${x.location || ''}${x.from_rate ? `, from ${money(x.from_rate)}/night` : ''}`]),
+        ['RV lots and RV sites for rent', '/sites', `${lots.length} sites with monthly, weekly and nightly stays`],
+        ...lots.slice(0, 40).map(x => [padName(x), `/sites/${x.id}`, `RV lot for rent in ${where(x)}, ${rateNote(x)}`]),
         ['RVs and RV lots for sale', '/sales'], ['Guest reviews', '/reviews'], ['Contact us', '/contact'], ['Policies & FAQ', '/policies']
       ])
     };
@@ -124,12 +143,12 @@ export async function seoFor(pathname, search = '') {
   if (p === '/sites') {
     const c = await camps(), l = await pads();
     return {
-      ...base, title: withBrand(`RV Sites & Campgrounds in ${R.regionsLabel(s, true)} — Full Hookups`, b),
-      description: `Book one of ${l.length} full-hookup RV sites at ${c.map(x => x.name).join(', ')}. Nightly, weekly and monthly rates, pull-through sites for big rigs, and instant online booking.`.slice(0, 300),
+      ...base, title: withBrand('RV Lots & RV Sites for Rent — Monthly, Weekly & Nightly', b),
+      description: clip(`${l.length} RV lots and full-hookup RV sites for rent${lotStates(l).length ? ' in ' + lotStates(l).join(', ') : ''}${c.length ? ', including ' + c.map(x => x.name).join(', ') : ''}. Monthly, weekly and nightly rates, long-term stays welcome, and online booking.`, 300),
       jsonld: [breadcrumbs([['RV sites', '/sites']]), itemList(c.map(x => [x.name, `/sites/park/${x.id}`]))],
-      body: section(`RV sites and campgrounds in ${R.regionsLabel(s)}`, 'Every site has water, sewer, electric and Wi-Fi. Weekly and monthly rates apply automatically.',
+      body: section('RV lots and RV sites for rent', 'Private RV lots and campground sites for monthly, weekly and nightly stays. Each listing shows its hookups, the largest rig it fits and its rates.',
         [...c.map(x => [x.name, `/sites/park/${x.id}`, `${x.location || ''} · ${x.pads} sites${x.from_rate ? ` from ${money(x.from_rate)}/night` : ''}`]),
-         ...l.map(x => [padName(x), `/sites/${x.id}`, `${x.site_type}, up to ${x.max_length} ft, ${money(x.nightly_rate)}/night`])])
+         ...l.map(x => [padName(x), `/sites/${x.id}`, `${where(x) ? where(x) + ' · ' : ''}${x.site_type}, up to ${x.max_length} ft, ${rateNote(x)}`])])
     };
   }
   if ((m = p.match(/^\/sites\/park\/(\d+)$/))) {
@@ -155,17 +174,26 @@ export async function seoFor(pathname, search = '') {
   if ((m = p.match(/^\/sites\/(\d+)$/))) {
     const x = (await pads()).find(l => l.id === Number(m[1]));
     if (!x) return notFound(b);
+    const loc = where(x), [city, region] = loc.split(',').map(v => v.trim());
+    const pics = [...new Set([x.image_url, ...parse(x.photos)].filter(Boolean))].slice(0, 8).map(abs);
+    const feats = [...new Set([...parse(x.features), ...parse(x.amenities)].map(v => String(v).trim()).filter(Boolean))].slice(0, 24);
+    const hook = [x.water && 'water', x.sewer && 'sewer', `${x.amps} amp electric`, x.wifi && 'Wi-Fi'].filter(Boolean).join(', ');
     return {
       ...base, image: photo(x, 'lot'),
-      title: withBrand(`${padName(x)}${x.camp_name && x.camp_location ? ', ' + x.camp_location : ''}`, b),
-      description: clip(`${x.site_type} RV site for rigs up to ${x.max_length} ft with ${x.amps} amp electric, water and sewer ${x.camp_name ? 'at ' + x.camp_name : 'in ' + (x.camp_location || 'a private setting')}. ${money(x.nightly_rate)}/night${x.monthly_rate ? `, ${money(x.monthly_rate)}/month` : ''}. ${x.description || ''}`, 158),
+      title: withBrand(x.camp_name ? `${padName(x)}${loc ? ', ' + loc : ''}` : (hasPlace(x) && padName(x).length <= 62) || !loc ? clip(padName(x), 62) : `${clip(padName(x).replace(/\s*[-–,|]?\s*$/, ''), Math.max(24, 58 - loc.length))} — ${loc}`, b),
+      description: clip(`RV ${x.camp_name ? 'site' : 'lot'} for rent ${x.camp_name ? 'at ' + x.camp_name : 'in ' + (loc || 'a private setting')}: ${x.monthly_rate ? `${money(x.monthly_rate)}/month, ` : ''}${money(x.nightly_rate)}/night. ${x.site_type}, rigs up to ${x.max_length} ft, ${hook}. ${x.description || ''}`, 158),
       jsonld: [breadcrumbs(x.camp_name ? [['RV sites', '/sites'], [x.camp_name, `/sites/park/${x.campground_id}`], [`Site ${x.code}`, `/sites/${x.id}`]] : [['RV sites', '/sites'], [padName(x), `/sites/${x.id}`]]), {
-        '@context': 'https://schema.org', '@type': 'CampingPitch', name: `RV Site ${x.code}`, description: x.description, image: photo(x, 'lot'), url: base.canonical,
+        '@context': 'https://schema.org', '@type': 'CampingPitch', name: padName(x), description: clip(x.description, 900), image: pics.length ? pics : photo(x, 'lot'), url: base.canonical,
+        address: city ? { '@type': 'PostalAddress', addressLocality: city, addressRegion: stateOf(x) || region || undefined, addressCountry: 'US' } : undefined,
+        offers: { '@type': 'Offer', url: base.canonical, priceCurrency: 'USD', price: x.monthly_rate || x.nightly_rate, availability: 'https://schema.org/InStock',
+          priceSpecification: { '@type': 'UnitPriceSpecification', price: x.monthly_rate || x.nightly_rate, priceCurrency: 'USD', unitText: x.monthly_rate ? 'month' : 'night' }, seller: { '@id': `${BASE_URL()}/#business` } },
         containedInPlace: x.camp_name ? { '@type': 'Campground', name: x.camp_name, url: `${BASE_URL()}/sites/park/${x.campground_id}` } : undefined,
         amenityFeature: [x.water && 'Water hookup', x.sewer && 'Sewer hookup', `${x.amps} amp electric`, x.wifi && 'Wi-Fi'].filter(Boolean).map(a => ({ '@type': 'LocationFeatureSpecification', name: a, value: true }))
       }],
       body: section(padName(x), x.description, x.camp_name ? [[`All sites at ${x.camp_name}`, `/sites/park/${x.campground_id}`]] : [['All RV sites', '/sites']],
-        `<p>${esc(x.section)} · ${esc(x.site_type)} · up to ${x.max_length} ft · ${esc(x.amps)} amp · ${money(x.nightly_rate)}/night</p>`)
+        `<p>${loc ? `RV lot for rent in ${esc(loc)} · ` : ''}${esc(x.section)} · ${esc(x.site_type)} · up to ${x.max_length} ft · ${esc(hook)} · ${x.monthly_rate ? `${money(x.monthly_rate)}/month · ` : ''}${x.weekly_rate ? `${money(x.weekly_rate)}/week · ` : ''}${money(x.nightly_rate)}/night</p>`
+        + (pics[0] ? `<p><img src="${esc(pics[0])}" alt="${esc(padName(x) + (loc ? ' in ' + loc : ''))}" width="800" loading="lazy"></p>` : '')
+        + (feats.length ? `<h2>What this RV lot has</h2><ul>${feats.map(f => `<li>${esc(f)}</li>`).join('')}</ul>` : ''))
     };
   }
 
@@ -314,7 +342,7 @@ export async function sitemapXml() {
     ...(await camps()).map(c => [`/sites/park/${c.id}`, 'weekly', '0.9', c.created_at]),
     ...(await rvs()).map(r => [`/rentals/${r.id}`, 'weekly', '0.8', r.created_at]),
     ...(await listings()).map(x => [`/sales/${x.id}`, 'weekly', '0.7', x.created_at]),
-    ...(await pads()).map(l => [`/sites/${l.id}`, 'monthly', '0.5', l.created_at]),
+    ...(await pads()).map(l => [`/sites/${l.id}`, 'weekly', '0.8', l.updated_at || l.created_at]),
     ['/locations', 'monthly', '0.8'], ...R.locationsFrom(getSettings()).map(l => [`/locations/${l.slug}`, 'weekly', '0.9']),
     ['/reviews', 'weekly', '0.6'], ['/contact', 'monthly', '0.5'], ['/policies', 'monthly', '0.5'],
     ...['terms', 'privacy', 'cancellation', 'accessibility'].map(x => [`/legal/${x}`, 'yearly', '0.2'])

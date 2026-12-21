@@ -10,7 +10,7 @@ import './public/js/regions.js';
 import * as mail from './mailer.js';
 import { leasePdf, leaseDue } from './lease.js';
 import { importListing, ImportError } from './importer.js';
-import { seoFor, renderPage, seoJson, sitemapXml, robotsTxt } from './seo.js';
+import { seoFor, renderPage, seoJson, sitemapXml, robotsTxt, noteHost } from './seo.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -36,6 +36,7 @@ app.use((req, res, next) => {
 });
 // Keep the back office and API out of search results.
 app.use((req, res, next) => { if (/^\/(admin|api)(\/|$|\.html)/.test(req.path)) res.setHeader('X-Robots-Tag', 'noindex, nofollow'); next(); });
+app.use((req, res, next) => { noteHost(req.headers['x-forwarded-host'] || req.headers.host); next(); });
 app.get(['/index.html', '/index'], (req, res) => res.redirect(301, '/'));
 // On Vercel, public/ is served by the CDN and never reaches this function.
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], index: false }));
