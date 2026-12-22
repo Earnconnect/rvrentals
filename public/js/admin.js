@@ -226,6 +226,10 @@
       ${b.status === 'cancelled' ? '' : `<div class="pay-box" id="payDetails" style="margin-top:.85rem">
         <strong>Payment details for this guest</strong>
         <p class="small muted" style="margin:.2rem 0 .7rem">How ${esc(b.customer_name.split(' ')[0])} should pay you. It shows on their booking page and in their emails, and you can email it to them. Leave it empty to use your standard instructions.</p>
+        <div class="alert ${b.pay_preference ? 'alert-ok' : 'alert-warn'}" style="margin:0 0 .7rem;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap">
+          <span style="flex:1;min-width:200px">${b.pay_preference ? `This guest wants to pay by <strong>${esc(b.pay_preference)}</strong>.` : `This guest hasn’t said how they’d like to pay.${b.pay_asked_at ? ` You asked on ${fmtDate(b.pay_asked_at)}.` : ''}`}</span>
+          ${b.payment_status === 'paid' ? '' : `<button type="button" class="btn btn-ghost btn-sm" id="pdAsk">${b.pay_asked_at || b.pay_preference ? 'Ask again' : '✉ Ask how they’d like to pay'}</button>`}
+        </div>
         <div id="pdErr"></div>
         <div class="field" style="margin-bottom:.6rem"><label for="pd_details">How to pay</label>
           <textarea id="pd_details" maxlength="3000" style="min-height:120px" placeholder="e.g. Zelle to payments@yourbusiness.com (STAYCAMPRV LLC), or bank transfer to: Bank name, account name, routing and account number.">${esc(b.pay_details || '')}</textarea>
@@ -300,7 +304,8 @@
         if (!box) return;
         if (!accounts.length) { box.innerHTML = '<span class="small muted">No payment accounts saved yet. Add Zelle, Cash App, Chime and others under Settings → Payments.</span>'; return; }
         const line = a => `${a.method}: ${a.handle}${a.name ? ` (${a.name})` : ''}${a.note ? `. ${a.note}` : ''}`;
-        box.innerHTML = accounts.map((a, i) => `<button type="button" class="btn btn-ghost btn-sm" data-acc="${i}" title="${esc(line(a))}">${esc(a.method)}</button>`).join('');
+        // The account matching what the guest asked for stands out.
+        box.innerHTML = accounts.map((a, i) => `<button type="button" class="btn ${a.method === b.pay_preference ? 'btn-dark' : 'btn-ghost'} btn-sm" data-acc="${i}" title="${esc(line(a))}">${esc(a.method)}${a.method === b.pay_preference ? ' · their choice' : ''}</button>`).join('');
         box.onclick = e => {
           const btn = e.target.closest('[data-acc]');
           if (!btn) return;
@@ -319,6 +324,14 @@
           toast(r.sent ? `Payment details emailed to ${r.to}` : 'Payment details saved');
           m.close(); after?.(); bookingModal(r.booking, after);
         } catch (e) { pd.err.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; btn.disabled = false; btn.textContent = label; }
+      };
+      // Email the guest asking which way they'd like to pay; they choose on their booking page.
+      const ask = $('#pdAsk', m.el);
+      if (ask) ask.onclick = async () => {
+        if (!confirm(`Email ${b.customer_email} asking how they’d like to pay?\n\nThey’ll see the names of your payment options (not the account details) and pick one.`)) return;
+        ask.disabled = true; pd.err.innerHTML = '';
+        try { const r = await api(`/bookings/${b.id}/ask-payment`, { method: 'POST', body: {} }); toast(`Asked ${r.to} how they’d like to pay`); m.close(); after?.(); bookingModal(r.booking, after); }
+        catch (e) { pd.err.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; ask.disabled = false; }
       };
       $('#pdSave', m.el).onclick = e => submit(false, e.currentTarget);
       $('#pdSend', m.el).onclick = e => submit(true, e.currentTarget);

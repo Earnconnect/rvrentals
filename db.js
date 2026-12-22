@@ -585,6 +585,8 @@ export async function initSchema() {
     await db.exec(`ALTER TABLE bookings ADD COLUMN pay_details TEXT; ALTER TABLE bookings ADD COLUMN pay_due_date TEXT;
       ALTER TABLE bookings ADD COLUMN pay_request_amount REAL; ALTER TABLE bookings ADD COLUMN pay_sent_at TEXT;`);
   }
+  // How the guest said they would like to pay (a method name such as Zelle), and when staff last asked them.
+  if (!await hasColumn('bookings', 'pay_preference')) await db.exec('ALTER TABLE bookings ADD COLUMN pay_preference TEXT; ALTER TABLE bookings ADD COLUMN pay_asked_at TEXT;');
   // When the lease agreement was emailed to the guest (blank until the booking is confirmed and paid in full).
   if (!await hasColumn('bookings', 'lease_sent_at')) await db.exec('ALTER TABLE bookings ADD COLUMN lease_sent_at TEXT');
   // Payments recorded before the payment history existed become one entry each, so totals keep adding up.

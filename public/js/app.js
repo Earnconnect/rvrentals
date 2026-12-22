@@ -545,6 +545,9 @@
           <div class="field"><label for="bName">Full name</label><input id="bName" name="name" autocomplete="name" required value="${esc(guest.name || '')}"></div>
           <div class="field"><label for="bEmail">Email</label><input id="bEmail" name="email" type="email" autocomplete="email" required value="${esc(guest.email || '')}"></div>
           <div class="field"><label for="bPhone">Mobile phone</label><input id="bPhone" name="phone" type="tel" autocomplete="tel" required value="${esc(guest.phone || '')}"></div>
+          ${!S.payments_enabled && (S.pay_options || []).length ? `<div class="field"><label for="bPay">How would you like to pay?</label>
+            <select id="bPay" name="pay_preference"><option value="">I’ll decide later</option>${S.pay_options.map(o => `<option ${o === st.pay_preference ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>
+            <p class="small muted" style="margin:.3rem 0 0">Nothing is charged now. We’ll email you the details for the option you pick.</p></div>` : ''}
           <div class="field"><label for="bNotes">Notes for our team <span class="muted">(optional)</span></label><textarea id="bNotes" name="notes" placeholder="${isRv ? 'Delivery address, arrival time, questions…' : 'Arrival time, pets, slide-out side…'}">${esc(st.notes || '')}</textarea></div>
           <label class="check field"><input type="checkbox" name="agree" required> <span>I agree to the <a href="/legal/terms" target="_blank">Terms of Service</a> and <a href="/legal/cancellation" target="_blank">Cancellation Policy</a>, and have read the <a href="/legal/privacy" target="_blank">Privacy Policy</a>.${isRv ? ' The driver is 25+ with a valid license.' : ''}</span></label>
           <button class="btn btn-primary btn-block" type="submit">${S.payments_enabled ? `Continue to secure payment · ${money2(qt.due_now ?? qt.total)}` : 'Request booking'}</button>
@@ -553,6 +556,7 @@
       $('#bookForm', el).oninput = ev => {
         const f = formData(ev.currentTarget);
         st.notes = f.notes;
+        st.pay_preference = f.pay_preference || '';
         saveGuest({ name: f.name, email: f.email, phone: f.phone });
       };
       $('#bookForm', el).onsubmit = async ev => {
@@ -564,7 +568,7 @@
           const res = await api('/bookings', {
             method: 'POST', body: {
               kind, item_id: item.id, start: st.start, end: st.end, guests: st.guests, addons: [...st.addons],
-              rig_length: st.rig_length, rig_type: st.rig_type, name: f.name, email: f.email, phone: f.phone,
+              rig_length: st.rig_length, rig_type: st.rig_type, name: f.name, email: f.email, phone: f.phone, pay_preference: f.pay_preference || '',
               notes: (st.mode === 'long' ? `[Monthly stay: ${stayLabel(qt.nights)}] ` : '') + (f.notes || ''), agree: !!f.agree
             }
           });
@@ -1218,6 +1222,8 @@
     const canCancel = ['pending', 'confirmed'].includes(b.status) && b.start_date > todayStr();
     const balance = Math.max(0, b.total - b.amount_paid);
     const payNow = b.pay_now ?? balance, monthly = b.due_now > 0 && payNow < balance - 0.005;
+    // The ways to pay the guest can choose from (names only; the details are emailed by staff).
+    const payChoices = S.pay_options || [];
     const next = {
       pending: S.payments_enabled && b.payment_status !== 'paid' ? 'Your dates are held. Complete payment to confirm, or our team will contact you within a few hours.'
         : `Your request is in! Our team will review it and confirm by email within a few business hours.${b.hold_until ? ` Your dates are held until ${fmtDate(b.hold_until)}: please pay or reply to our email by then to keep them.` : ''}`,
@@ -1264,8 +1270,12 @@
           ${b.deposit ? `<div class="quote-line small muted"><span>Refundable deposit at pickup</span><span>${money2(b.deposit)}</span></div>` : ''}
         </div>
       </div>
-      ${!S.payments_enabled && balance > 0 && b.status !== 'cancelled' && (b.pay_text || S.payment_instructions || '').trim() ? `<div class="panel pay-info">
+      ${!S.payments_enabled && balance > 0 && b.status !== 'cancelled' && ((b.pay_text || S.payment_instructions || '').trim() || payChoices.length) ? `<div class="panel pay-info" id="pay">
         <h3>How to pay</h3>
+        ${payChoices.length && !b.pay_details ? `<div class="pay-choose no-print">
+          <p style="margin:0 0 .6rem"><strong>${b.pay_preference ? `You chose to pay by ${esc(b.pay_preference)}.` : 'How would you like to pay?'}</strong> ${b.pay_preference ? 'We’ll email you the details for it. You can change your choice here.' : 'Pick one and we’ll email you the details for it.'}</p>
+          <div class="pay-choices">${payChoices.map(o => `<button type="button" class="btn btn-sm ${o === b.pay_preference ? 'btn-dark' : 'btn-ghost'}" data-pay-choice="${esc(o)}">${esc(o)}</button>`).join('')}</div>
+        </div>` : ''}
         ${b.pay_details && (b.pay_request_amount || b.pay_due_date) ? `<p style="margin:0 0 .6rem"><strong>${b.pay_request_amount ? `Please pay ${money2(b.pay_request_amount)}` : 'Please pay'}${b.pay_due_date ? ` by ${fmtDate(b.pay_due_date)}` : ''}.</strong></p>` : ''}
         <p style="margin:0;white-space:pre-line">${esc((b.pay_text || S.payment_instructions).trim())}</p>
         ${b.pay_details || b.pay_text !== (S.payment_instructions || '').trim() ? `<p class="small muted" style="margin:.6rem 0 0">Include your confirmation code <strong>${esc(b.code)}</strong> with your payment.</p>` : ''}
@@ -1292,6 +1302,7 @@
       </div></div>`;
     const rf = $('#reviewForm');
     if (rf) {
+      if (location.hash === '#pay' && $('#pay')) setTimeout(() => $('#pay').scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
       if (location.hash === '#review') setTimeout(() => $('#review').scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
       rf.onsubmit = async ev => {
         ev.preventDefault();
@@ -1308,6 +1319,16 @@
       try { const r = await api(`/bookings/${b.code}/pay`, { method: 'POST', body: { email } }); location.href = r.checkout_url; }
       catch (e) { toast(e.message, true); pay.disabled = false; }
     };
+    // The guest picks how they'd like to pay; staff are told and send the details for it.
+    $$('[data-pay-choice]').forEach(btn => btn.onclick = async () => {
+      const all = $$('[data-pay-choice]');
+      all.forEach(x => { x.disabled = true; });
+      try {
+        await api(`/bookings/${b.code}/pay-preference`, { method: 'POST', body: { email, method: btn.dataset.payChoice } });
+        toast(`Thanks. We’ll email you the ${btn.dataset.payChoice} details.`);
+        render();
+      } catch (e) { toast(e.message, true); all.forEach(x => { x.disabled = false; }); }
+    });
     const cancel = $('#cancelBtn');
     if (cancel) cancel.onclick = async () => {
       if (!confirm(`Cancel booking ${b.code}?\n\n${S.cancellation_policy}`)) return;

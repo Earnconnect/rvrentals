@@ -501,6 +501,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .co-item h3 { margin: 0 0 .15rem; font-size: 1.1rem; line-height: 1.25; }
 .co-dates { font-size: .9rem; padding-bottom: 1rem; margin-bottom: .9rem; border-bottom: 1px solid var(--line); }
 @media (max-width: 860px) { .co-grid { grid-template-columns: minmax(0, 1fr); } .co-summary { position: static; order: -1; } }
+.pay-choose { background: var(--palm-soft); border-radius: 12px; padding: .85rem 1rem; margin: 0 0 1rem; }
+.pay-choices { display: flex; flex-wrap: wrap; gap: .45rem; }
 .pay-methods { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: .35rem 1rem; margin-top: .3rem; }
 .ai-box { background: var(--sand); border: 1px solid var(--line); border-radius: 14px; padding: .9rem 1rem; margin-bottom: 1rem; }
 .ai-box label { font-weight: 700; display: block; margin-bottom: .4rem; }

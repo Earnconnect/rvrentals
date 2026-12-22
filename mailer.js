@@ -237,6 +237,26 @@ const howToPay = b => {
   const text = payText(b);
   return text && balanceOf(b) > 0 ? box(esc(text).replace(/\n/g, '<br>'), { tone: 'info', title: 'How to pay' }) : '';
 };
+// The ways the business takes payment, by name only (Zelle, Cash App…): one per kind of account saved in Settings.
+// Guests choose from these names; the account details themselves are only ever sent by staff.
+export const payOptions = () => [...new Set((Array.isArray(getSettings().pay_accounts) ? getSettings().pay_accounts : []).filter(a => a && a.method && a.handle).map(a => a.method))];
+// Asks a guest how they would like to pay, with a link to choose on their booking page.
+export async function payPreferenceRequest(b, itemName) {
+  const first = b.customer_name.split(' ')[0], options = payOptions(), amount = balanceOf(b);
+  const list = options.length > 1 ? `${options.slice(0, -1).join(', ')} or ${options.at(-1)}` : options[0] || '';
+  return sendMail({
+    kind: 'pay_preference_request', to: b.customer_email, subject: `How would you like to pay? · ${b.code}`,
+    html: layout({ preheader: `Choose how you’d like to pay for ${itemName}.`, hero: await unitPhoto(b), eyebrow: 'Payment', status: { label: 'Your choice needed', tone: 'info' },
+      title: `${first}, how would you like to pay?`,
+      intro: `Your booking has <strong>${money(amount)}</strong> to pay. Tell us which way suits you and we’ll send you the details for it.`,
+      body: (list ? box(`You can pay by <strong>${esc(list)}</strong>.`, { title: 'Ways to pay' }) : '')
+        + p('Tap the button below to choose. It takes a few seconds. You can also simply reply to this email with your choice.')
+        + bookingRows(b, itemName),
+      cta: { label: 'Choose how to pay', url: `${manageUrl(b)}#pay` },
+      footerNote: 'We’ll only ever send payment details to this email address, from this address.' }),
+    text: plain([`${first}, how would you like to pay for booking ${b.code}?`, list ? `You can pay by ${list}.` : '', '', `Choose here: ${manageUrl(b)}#pay`, 'Or reply to this email with your choice.'])
+  });
+}
 // Payment details for one guest, sent by staff: how much to pay, by when, and how.
 export async function paymentDetails(b, itemName) {
   const first = b.customer_name.split(' ')[0];
@@ -478,8 +498,11 @@ function staff(kind, subject, title, list, extra = '', path = '', tone = 'info')
     text: plain([title, '', ...list.filter(Boolean).map(([k, v]) => `${k}: ${v}`), '', `${BASE_URL}/admin${path}`])
   });
 }
+export const staffPayPreference = (b, itemName) => staff('staff_pay_preference', `${b.customer_name} wants to pay by ${b.pay_preference} · ${b.code}`, 'A guest chose how to pay',
+  [['Wants to pay by', b.pay_preference, true], ['Code', b.code], ['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['Unit', itemName], ['Dates', `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`], ['Balance', money(balanceOf(b))]],
+  p(`Open the booking, tap your <strong>${esc(b.pay_preference)}</strong> account under “Payment details for this guest”, and email it to them.`), '#bookings', 'ok');
 export const staffNewBooking = (b, itemName) => staff('staff_booking', `New booking ${b.code} · ${itemName} · ${fmtDate(b.start_date)}`, 'New booking',
-  [['Code', b.code, true], ['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['Unit', itemName], ['Dates', `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)} (${b.nights} nights)`], ['Total', money(b.total), true], ['Status', b.status]],
+  [['Code', b.code, true], ['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['Unit', itemName], ['Dates', `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)} (${b.nights} nights)`], ['Total', money(b.total), true], ['Status', b.status], b.pay_preference ? ['Wants to pay by', b.pay_preference, true] : null],
   b.notes ? quote(b.notes) : '', '#bookings', 'ok');
 export const staffCancelled = (b, itemName) => staff('staff_cancel', `Guest cancelled ${b.code} · ${itemName}`, 'A guest cancelled online',
   [['Code', b.code, true], ['Guest', `${b.customer_name} · ${b.customer_email}`], ['Unit', itemName], ['Dates', `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`], ['Amount paid', money(b.amount_paid)]],
