@@ -1155,6 +1155,10 @@
     const main = !opts.payable ? `<div class="panel"><h2 style="margin-top:0">${b.status === 'cancelled' ? 'This booking was cancelled' : 'Nothing to pay right now'}</h2>
           <p class="muted">${b.status === 'cancelled' ? 'There is nothing to pay on a cancelled booking.' : b.payment_status === 'paid' ? 'This booking is paid in full. Thank you!' : 'You’re up to date. We’ll let you know when the next payment is due.'}</p>
           <a class="btn btn-primary" href="${bookingUrl}">View your booking</a></div>`
+      : !opts.provider ? `<div class="panel"><h2 style="margin-top:0">How to pay ${money2(opts.amount)}</h2>
+          <p style="white-space:pre-line">${esc((S.payment_instructions || 'We collect payment directly. Our team will contact you with how to pay.').trim())}</p>
+          <p class="small muted">Questions about payment? Email <a href="mailto:${esc(S.email)}">${esc(S.email)}</a>.</p>
+          <a class="btn btn-primary" href="${bookingUrl}">View your booking</a></div>`
       : opts.provider !== 'paygate' ? `<div class="panel"><h2 style="margin-top:0">Pay ${money2(opts.amount)}</h2><p class="muted">Continue to our secure payment page to finish.</p>
           <button class="btn btn-primary" data-method="">Continue to payment</button></div>`
       : `<div class="panel co-pay">

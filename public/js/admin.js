@@ -812,6 +812,7 @@
         </div></div>
       <div class="panel" id="paygatePanel"><h3>Online payments (PayGate.to)</h3>
         <p class="small muted" style="margin-top:-.25rem">Lets guests pay online by card, Apple Pay, Google Pay, PayPal and more when they book or from their booking page. The money arrives as USDC in your own wallet. Online payments switch on once all three fields are filled in; clear any of them to switch it off.</p>
+        <label class="check" style="margin:0 0 1rem"><input type="checkbox" name="paygate_enabled" ${s.paygate_enabled ? 'checked' : ''}> <span><strong>Take payments online</strong>. Leave this off to collect payment yourself: guests then see your “How guests pay” instructions, and you record each payment on the booking.</span></label>
         <div class="form-grid">
           <div class="field full"><label for="paygate_endpoint">Your dedicated PayGate address</label><input id="paygate_endpoint" name="paygate_endpoint" type="url" autocomplete="off" placeholder="https://api-….paygate.to" value="${esc(s.paygate_endpoint || '')}">
             <p class="small muted" style="margin:.35rem 0 0">From PayGate’s “Get my dedicated endpoint” form. Keep it private: guests never see it.</p></div>
@@ -868,6 +869,8 @@
       const body = { ...d, tax_rate: Number(d.tax_pct) / 100, amenities: d.amenities_text.split('\n').map(x => x.trim()).filter(Boolean), rv_addons: getRv(), lot_addons: getLot(), faq: getFaq(), locations: getLoc() };
       delete body.tax_pct; delete body.amenities_text;
       // The ticked payment buttons, sent only once the list has loaded so a list that didn't load never wipes them.
+      // An unticked box isn't sent by the form at all, so say so explicitly.
+      body.paygate_enabled = Boolean(d.paygate_enabled);
       const payTicks = $$('#payMethods [data-pay-method]');
       if (payTicks.length) body.paygate_methods = payTicks.filter(x => x.checked).map(x => x.value);
       try { await api('/settings', { method: 'PUT', body }); toast('Settings saved'); settings(); }
@@ -911,7 +914,9 @@
     const lines = [];
     if (p.endpoint_ok === false) lines.push(`Your PayGate address isn’t answering (${esc(p.endpoint_error || 'no reply')}). Check it was copied in full.`);
     if (p.domain_ok === false) lines.push(`The checkout domain <strong>${esc(p.domain)}</strong> isn’t passing requests to PayGate yet. Add it to this site’s domains in Vercel, point it there in your DNS, and wait a few minutes.`);
-    box.innerHTML = p.ready && p.endpoint_ok && p.domain_ok
+    box.innerHTML = !p.enabled
+      ? `<div class="alert alert-ok">Online payments are switched off, so you collect payment yourself. Guests see your “How guests pay” instructions, and you record each payment on the booking.${p.ready ? ' Your PayGate details are saved, ready if you switch it on.' : ''}</div>`
+      : p.ready && p.endpoint_ok && p.domain_ok
       ? `<div class="alert alert-ok">Online payments are on. Guests pay on <strong>${esc(p.domain)}</strong>, and ${p.providers} payment methods are available right now.</div>`
       : p.ready ? `<div class="alert alert-warn">Online payments are switched on, but something isn’t working yet:<ul style="margin:.4rem 0 0;padding-left:1.2rem">${lines.map(l => `<li>${l}</li>`).join('')}</ul></div>`
       : `<div class="alert alert-warn">Online payments are off${p.active === 'stripe' ? ' through PayGate (Stripe is being used instead)' : ''}. Still needed: ${p.missing.map(esc).join(', ')}.${p.endpoint_ok ? ` Your PayGate address is answering (${p.providers} payment methods available).` : ''}${lines.length ? ' ' + lines.join(' ') : ''}</div>`;

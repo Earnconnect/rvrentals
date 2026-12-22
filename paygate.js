@@ -38,7 +38,10 @@ export function paygateConfig() {
     methods: (Array.isArray(s.paygate_methods) ? s.paygate_methods : []).map(m => String(m).trim().toLowerCase()).filter(m => /^[a-z0-9_-]{1,40}$/.test(m))
   };
 }
-export const paygateReady = () => { const c = paygateConfig(); return Boolean(c.endpoint && WALLET_RE.test(c.wallet) && c.domain); };
+// Online payments run only when staff have switched them on (Settings) and all three details are in place.
+// Switched off, the site goes back to collecting payment by hand.
+export const paygateSwitchedOn = () => getSettings().paygate_enabled === true;
+export const paygateReady = () => { const c = paygateConfig(); return Boolean(paygateSwitchedOn() && c.endpoint && WALLET_RE.test(c.wallet) && c.domain); };
 
 async function getJson(url) {
   const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
@@ -146,7 +149,7 @@ export async function proxyCheckout(req, res) {
 export async function paygateStatus() {
   const { endpoint, wallet, domain } = paygateConfig();
   const missing = [!endpoint && 'your dedicated PayGate address', !WALLET_RE.test(wallet) && 'your USDC (Polygon) wallet address', !domain && 'your checkout domain'].filter(Boolean);
-  const out = { ready: !missing.length, missing, endpoint_ok: null, providers: 0, domain_ok: null, domain, methods: paygateConfig().methods, list: [] };
+  const out = { enabled: paygateSwitchedOn(), ready: !missing.length, missing, endpoint_ok: null, providers: 0, domain_ok: null, domain, methods: paygateConfig().methods, list: [] };
   if (endpoint) {
     try { const p = await getJson(`${endpoint}/control/provider-status/`); out.providers = (p.providers || []).filter(x => x.status === 'active').length; out.endpoint_ok = true;
       out.list = (p.providers || []).map(x => ({ id: String(x.id), name: METHOD_LABELS[x.id]?.[0] || String(x.provider_name || x.id), status: String(x.status || ''), fees: String(x.fees || ''), min: `${x.minimum_amount ?? ''} ${x.minimum_currency || ''}`.trim() })); }

@@ -281,6 +281,8 @@ export const DEFAULT_SETTINGS = {
   scout_password: '',
   // PayGate.to online payments (staff only; never sent to the public website): the business's dedicated PayGate
   // address, the USDC (Polygon) wallet that is paid, and the checkout domain guests see.
+  // Off by default: payment is collected by hand until staff switch online payments on.
+  paygate_enabled: false,
   paygate_endpoint: '',
   paygate_wallet: '',
   paygate_checkout_domain: '',
