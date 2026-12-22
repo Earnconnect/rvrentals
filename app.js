@@ -1610,8 +1610,12 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 // The template lives outside public/ so the CDN never serves it unrendered.
 // Each deployment's scripts and styles get their own address (…?v=abc123), so a browser or a network cache that
 // kept an older copy can never serve it against a newer site.
-const PAGE_TEMPLATE = fs.readFileSync(path.join(__dirname, 'views', 'index.html'), 'utf8')
-  .replace(/(href|src)="(\/(?:css|js)\/[\w.-]+\.(?:css|js))"/g, (m, attr, file) => `${attr}="${file}?v=${ASSET_VERSION}"`);
+const PAGE_TEMPLATE = fs.readFileSync(path.join(__dirname, 'views', 'index.html'), 'utf8');
+let stampedTemplate = '';
+function pageTemplate() {
+  if (!stampedTemplate) stampedTemplate = PAGE_TEMPLATE.split('.css"').join(`.css?v=${ASSET_VERSION}"`).split('.js"></script>').join(`.js?v=${ASSET_VERSION}"></script>`);
+  return stampedTemplate;
+}
 app.get(/^\/(?!api\/|uploads\/|admin)[^.]*$/, async (req, res) => {
   const seo = await seoFor(req.path, new URLSearchParams(req.query).toString());
   // Ship the site settings with the page so the app can draw it immediately, without another request first.
@@ -1619,7 +1623,7 @@ app.get(/^\/(?!api\/|uploads\/|admin)[^.]*$/, async (req, res) => {
   // Start downloading the home page's hero photo right away, instead of after the scripts run.
   if (req.path === '/') head += '\n  <link rel="preload" as="image" href="/img/photos/hero-lakeside.jpg" fetchpriority="high">';
   if (seo.status === 200 && !/^\/(manage|booking)(\/|$)/.test(req.path)) res.setHeader('Cache-Control', CDN_CACHE);
-  res.status(seo.status).type('html').send(renderPage(PAGE_TEMPLATE, seo).replace('</head>', `  ${head}\n</head>`));
+  res.status(seo.status).type('html').send(renderPage(pageTemplate(), seo).replace('</head>', `  ${head}\n</head>`));
 });
 
 app.use((err, req, res, next) => {
