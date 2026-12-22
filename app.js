@@ -1048,17 +1048,107 @@ const aiConfig = () => {
   const s = getSettings();
   return { url: (s.ai_api_url || process.env.AI_API_URL || '').replace(/\/+$/, ''), model: s.ai_model || process.env.AI_MODEL || '', key: s.ai_api_key || process.env.AI_API_KEY || '' };
 };
-async function aiDraft({ prompt, name, booking, unit, current, subject }) {
+// Where a client stands, in words the AI can act on: what each status means, what has been paid, how close the
+// stay is, and what the client still has to do. Built from the booking (or inquiry or message) the email is about.
+const usd = n => '$' + Number(n || 0).toFixed(2);
+const BOOKING_STATUS_MEANING = {
+  pending: 'PENDING. The client has asked for these dates but staff have not confirmed the booking yet. It is a request, not a confirmed stay. Do not say it is confirmed.',
+  confirmed: 'CONFIRMED. Staff have confirmed the booking and the dates are reserved for the client. They have not arrived yet.',
+  checked_in: 'CHECKED IN. The client has arrived and the stay or rental is under way right now.',
+  completed: 'COMPLETED. The stay or rental is over and the client has checked out. Nothing further is booked under this code.',
+  cancelled: 'CANCELLED. This booking was cancelled and its dates are no longer reserved. Do not write as if the stay is going ahead.'
+};
+async function bookingStatusFacts(b, unit) {
+  const s = getSettings(), today = todayStr(), isRv = b.kind === 'rv';
+  const balance = b.status === 'cancelled' ? 0 : Math.max(0, round2(b.total - b.amount_paid));
+  const payment = b.status === 'cancelled' ? 'Nothing is owed, because the booking is cancelled. Do not ask for payment or thank them for paying in full.'
+    : b.payment_status === 'paid' ? `PAID IN FULL. ${usd(b.amount_paid)} received; nothing is owed. Do not ask for payment.`
+    : b.payment_status === 'partial' ? `PARTLY PAID. ${usd(b.amount_paid)} received of ${usd(b.total)}; ${usd(balance)} is still owed.`
+    : b.payment_status === 'refunded' ? `REFUNDED. Payments were returned to the client; ${usd(b.amount_paid)} is currently held.`
+    : `UNPAID. Nothing has been received yet; the full ${usd(b.total)} is owed.`;
+  // A monthly stay pays its first month up front, then a month at a time.
+  const monthly = b.due_now > 0 && b.due_now < b.total && b.status !== 'cancelled' && balance > 0
+    ? `This is a monthly stay, paid a month at a time rather than all at once. The first month is ${usd(b.due_now)}. ${firstMonthPaid(b)
+      ? `The first month is paid, so the client is up to date. The remaining ${usd(balance)} is not overdue: it is paid month by month, and the next payment is ${usd(payNow(b))}.`
+      : `The first month is not fully paid yet: ${usd(payNow(b))} is due now. The rest follows month by month.`}` : '';
+  const toStart = nightsBetween(today, b.start_date), toEnd = nightsBetween(today, b.end_date);
+  const timing = b.status === 'cancelled' ? '' : toStart > 0 ? `The ${isRv ? 'rental' : 'stay'} starts in ${toStart} day${toStart === 1 ? '' : 's'}.`
+    : toStart === 0 ? `The ${isRv ? 'rental' : 'stay'} starts today.`
+    : toEnd > 0 ? `The ${isRv ? 'rental' : 'stay'} started ${-toStart} day${toStart === -1 ? '' : 's'} ago and ends in ${toEnd} day${toEnd === 1 ? '' : 's'}.`
+    : toEnd === 0 ? `The ${isRv ? 'rental' : 'stay'} ends today.` : `The ${isRv ? 'rental' : 'stay'} ended ${-toEnd} day${toEnd === -1 ? '' : 's'} ago.`;
+  const hold = holdUntil(b);
+  const payments = await paymentsOf(b.id);
+  const addons = parseJSON(b.addons, []);
+  const agreement = isRv ? 'rental agreement' : 'lease agreement';
+  const next = b.status === 'cancelled' ? 'Nothing is expected from the client.'
+    : b.status === 'completed' ? 'Nothing is expected from the client. A review of their stay is welcome.'
+    : b.status === 'pending' ? `The client is waiting for staff to confirm.${balance > 0 ? ' A payment helps secure the dates.' : ''}`
+    : monthly ? (firstMonthPaid(b) ? `Nothing is due right now. The next monthly payment is ${usd(payNow(b))}.` : `The client needs to pay ${usd(payNow(b))} for the first month.`)
+    : balance > 0 ? `The client still owes ${usd(balance)}.` : `Nothing is owed. The client only needs to ${b.status === 'checked_in' ? 'enjoy the stay' : 'arrive on the start date'}.`;
+  return [
+    `This email is about booking ${b.code}: ${unit}.`,
+    `${isRv ? 'Pickup' : 'Check-in'} ${b.start_date} ${isRv ? `at ${s.rv_pickup_time}` : `from ${s.check_in_time}`}; ${isRv ? 'return' : 'check-out'} ${b.end_date} by ${isRv ? s.rv_return_time : s.check_out_time}. ${b.nights} night${b.nights === 1 ? '' : 's'}, ${b.guests} guest${b.guests === 1 ? '' : 's'}${b.rig_info ? `, rig: ${b.rig_info}` : ''}. Today is ${today}. ${timing}`,
+    `Booking status: ${BOOKING_STATUS_MEANING[b.status] || b.status}`,
+    `Payment status: ${payment}`,
+    monthly,
+    `Charges: base ${usd(b.base)}${addons.length ? `, add-ons ${addons.map(a => `${a.name} ${usd(a.amount)}`).join(', ')}` : ''}${b.fees ? `, cleaning fee ${usd(b.fees)}` : ''}, tax ${usd(b.tax)}, total ${usd(b.total)}.${b.deposit ? ` A refundable security deposit of ${usd(b.deposit)} is collected at pickup, separate from the total.` : ''}`,
+    payments.length ? `Payments on record: ${payments.map(p => `${p.amount < 0 ? 'refund of ' + usd(-p.amount) : usd(p.amount)} on ${p.paid_on}${p.method ? ` (${p.method})` : ''}`).join('; ')}.` : 'No payments are on record.',
+    hold ? `Hold: the dates are held without payment only until ${hold}. After that an unpaid request is released automatically.` : '',
+    b.status === 'cancelled' && b.amount_paid > 0 ? `The business still holds ${usd(b.amount_paid)} that this client paid. Whether and how much is refunded follows the cancellation policy and is decided by staff. Do not state a refund amount or date, and do not describe the money as covering a stay, unless the staff member says so.` : '',
+    b.status !== 'cancelled' ? (b.lease_sent_at ? `The ${agreement} was emailed to the client on ${String(b.lease_sent_at).slice(0, 10)}. It is for their records; they do not need to sign or return it.`
+      : `The ${agreement} has not been sent yet. It is emailed automatically once the booking is confirmed and paid (in full, or the first month of a monthly stay).`) : '',
+    balance > 0 && String(s.payment_instructions || '').trim() ? `How clients pay: ${String(s.payment_instructions).trim()}` : '',
+    b.notes ? `The client’s own note on the booking: “${str(b.notes, 400)}”` : '',
+    `What happens next: ${next}`
+  ].filter(Boolean);
+}
+// A client with no booking picked: any bookings under their email address still say who they are to the business.
+async function clientHistoryFacts(email) {
+  if (!EMAIL_RE.test(email)) return [];
+  const rows = await db.prepare('SELECT * FROM bookings WHERE customer_email = ? ORDER BY start_date DESC LIMIT 4').all(email);
+  if (!rows.length) return ['This person has no bookings on record under this email address. Treat them as a new or prospective client.'];
+  const lines = [];
+  for (const b of rows) lines.push(`${b.code}: ${await unitName(b)}, ${b.start_date} to ${b.end_date}, booking ${b.status.replace('_', ' ')}, payment ${b.payment_status} (${usd(b.amount_paid)} of ${usd(b.total)}).`);
+  return [`This person’s bookings on record (newest first), for background only; mention one only if the request is about it:\n${lines.map(l => '  - ' + l).join('\n')}`];
+}
+async function enquiryFacts({ inquiryId, messageId }) {
+  if (inquiryId) {
+    const q = await db.prepare('SELECT i.*, s.title, s.price, s.status AS listing_status FROM inquiries i LEFT JOIN sales s ON s.id = i.listing_id WHERE i.id = ?').get(Number(inquiryId));
+    if (!q) return [];
+    const kind = { info: 'a question', tour: 'a request to tour or view it', offer: 'an offer to buy', financing: 'a financing request' }[q.kind] || 'an inquiry';
+    return [
+      `This email replies to a sales inquiry received on ${String(q.created_at).slice(0, 10)}: ${kind} about ${q.title ? `the listing “${q.title}” (asking ${usd(q.price)}, currently ${q.listing_status})` : 'a listing that has since been removed'}.`,
+      q.offer_amount ? `They offered ${usd(q.offer_amount)}.` : '', q.preferred_date ? `They asked for ${q.preferred_date}.` : '',
+      q.message ? `What they wrote: “${str(q.message, 800)}”` : '',
+      `Inquiry status: ${{ new: 'NEW. Nobody has replied yet, so this is the first response.', contacted: 'CONTACTED. Staff have already been in touch, so this is a follow-up.', closed: 'CLOSED. The inquiry was dealt with earlier.' }[q.status] || q.status}`,
+      'This person is a prospective buyer, not a booked guest. Do not accept, reject or counter an offer, or promise a viewing time, unless the staff member says to.'
+    ].filter(Boolean);
+  }
+  if (messageId) {
+    const m = await db.prepare('SELECT * FROM messages WHERE id = ?').get(Number(messageId));
+    if (!m) return [];
+    return [
+      `This email replies to a message sent through the website’s contact form on ${String(m.created_at).slice(0, 10)}${m.subject ? `, subject “${m.subject}”` : ''}.`,
+      `What they wrote: “${str(m.message, 800)}”`,
+      `Message status: ${{ new: 'NEW. Nobody has replied yet, so this is the first response.', contacted: 'CONTACTED. Staff have already replied once, so this is a follow-up.', closed: 'CLOSED. The matter was dealt with earlier.' }[m.status] || m.status}`
+    ];
+  }
+  return [];
+}
+
+async function aiDraft({ prompt, name, to, booking, unit, current, subject, inquiryId, messageId }) {
   const { url, model, key } = aiConfig();
   if (!url || !model || !key) throw new HttpError(400, 'AI writing isn’t set up yet. Add the AI service’s address, model and key under Settings → AI writing.');
-  const s = getSettings(), money = n => '$' + Number(n || 0).toFixed(2);
+  const s = getSettings();
+  const status = booking ? await bookingStatusFacts(booking, unit) : [...await enquiryFacts({ inquiryId, messageId }), ...await clientHistoryFacts(to)];
   const facts = [
     `Business: ${s.business_name}. Address: ${s.address}. Office hours: ${s.hours}.`,
     name ? `Recipient’s name: ${name}.` : 'The recipient’s name is not known.',
-    booking && `This email is about booking ${booking.code}: ${unit}, ${booking.start_date} to ${booking.end_date} (${booking.nights} nights, ${booking.guests} guests). Status: ${booking.status.replace('_', ' ')}. Total ${money(booking.total)}, paid ${money(booking.amount_paid)}, balance ${money(Math.max(0, booking.total - booking.amount_paid))}.`,
-    booking && (booking.kind === 'rv' ? `RV pickup is at ${s.rv_pickup_time} and return by ${s.rv_return_time}.` : `Check-in is from ${s.check_in_time} and check-out by ${s.check_out_time}.`),
-    `Cancellation policy: ${s.cancellation_policy}`
-  ].filter(Boolean).join('\n');
+    `Cancellation policy: ${s.cancellation_policy}`,
+    '',
+    'WHERE THIS CLIENT STANDS:',
+    ...(status.length ? status : ['Nothing is on record about this person.'])
+  ].join('\n');
   const system = `You write emails for the staff of ${s.business_name}, an RV rental, RV site and campground business. Write the email the staff member asks for, to be sent to a client.
 
 Rules:
@@ -1068,6 +1158,8 @@ Rules:
 - End with a short sign-off on its own line, such as "Thank you," followed by "The ${String(s.business_name).replace(/,?\s+(LLC|Inc\.?|Co\.?)$/i, '')} team".
 - Warm, clear and professional. Short sentences. Usually 60 to 150 words unless asked for more.
 - Use only the facts given below and in the request. Never invent prices, dates, codes, addresses, phone numbers or promises. Never leave placeholders in brackets.
+- Write for where this client stands (see below). The email must fit their booking status and payment status and never contradict them: for example, do not call a pending request confirmed, do not ask a paid-in-full client for money, and do not welcome someone whose booking is cancelled. If the staff member's request does not fit the status, write what they asked but keep every stated fact true.
+- Do not recite the whole status back to the client. Mention only the parts that matter for this email.
 - Clients reach the business by replying to the email or through the live chat on the website. Do not suggest phoning or visiting the office unless the staff member asks for that.
 - The subject is under 70 characters and says what the email is about.
 
@@ -1103,7 +1195,8 @@ admin.post('/email/draft', async (req, res) => {
   const body = req.body || {}, prompt = str(body.prompt, 1500);
   if (prompt.length < 3) throw new HttpError(400, 'Tell the AI what the email should say.');
   const booking = body.booking_id ? await db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(body.booking_id)) : null;
-  res.json(await aiDraft({ prompt, name: str(body.name, 100), booking, unit: booking ? await unitName(booking) : '', current: str(body.message, 5000), subject: str(body.subject, 150) }));
+  res.json(await aiDraft({ prompt, name: str(body.name, 100), to: str(body.to, 160).toLowerCase(), booking, unit: booking ? await unitName(booking) : '',
+    current: str(body.message, 5000), subject: str(body.subject, 150), inquiryId: body.inquiry_id, messageId: body.message_id }));
 });
 
 // A custom email written by staff, to a booking's guest or to any address.

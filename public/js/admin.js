@@ -41,7 +41,8 @@
       <div class="modal-body">${bodyHtml}</div>${footHtml ? `<div class="modal-foot">${footHtml}</div>` : ''}</div>`;
     const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); };
     const onKey = e => { if (e.key === 'Escape') close(); };
-    wrap.addEventListener('mousedown', e => { if (e.target === wrap) close(); });
+    // Pressing the dimmed area closes the window. Its scrollbar sits past clientWidth; dragging that must not close it.
+    wrap.addEventListener('mousedown', e => { if (e.target === wrap && e.clientX < wrap.clientWidth) close(); });
     $$('[data-close]', wrap).forEach(b => b.onclick = close);
     document.addEventListener('keydown', onKey);
     document.body.appendChild(wrap);
@@ -550,7 +551,8 @@
   }
   // ---------------- write an email ----------------
   // A custom email in the brand's design, to a booking's guest or to any address.
-  function emailModal({ to = '', name = '', subject = '', booking = null } = {}) {
+  // `about` says which inquiry or contact message a reply answers ({ inquiry_id } or { message_id }), so the AI knows.
+  function emailModal({ to = '', name = '', subject = '', booking = null, about = {} } = {}) {
     const canLease = booking && ['confirmed', 'checked_in'].includes(booking.status) && (booking.payment_status === 'paid' || (booking.due_now > 0 && booking.amount_paid + 0.005 >= booking.due_now));
     const m = modal(booking ? `Email ${booking.customer_name}` : 'Write an email', `<form id="emForm" class="form-grid" novalidate>
       <div class="full" id="emErr"></div>
@@ -559,7 +561,7 @@
       <div class="full ai-box">
         <label for="em_ai">Write it with AI</label>
         <div class="ai-row"><input id="em_ai" autocomplete="off" maxlength="1500" placeholder="e.g. Remind them the balance is due Friday and thank them for booking"><button type="button" class="btn btn-dark btn-sm" id="emAi">Write with AI</button></div>
-        <p class="small muted" style="margin:.4rem 0 0" id="emAiNote">Say what the email should cover. The AI fills in the subject and message for you to check and edit before sending.</p>
+        <p class="small muted" style="margin:.4rem 0 0" id="emAiNote">Say what the email should cover. The AI fills in the subject and message for you to check and edit before sending. ${booking ? `It knows where this booking stands: <strong>${esc(booking.status.replace('_', ' '))}</strong>, <strong>${esc(booking.payment_status)}</strong>, its dates, payments and balance.` : about.inquiry_id || about.message_id ? 'It knows what this person wrote to you and whether anyone has replied yet.' : 'It looks up any bookings under the address you enter, so it knows where that client stands.'}</p>
       </div>
       <div class="field full"><label for="em_subject">Subject *</label><input id="em_subject" name="subject" maxlength="150" value="${esc(subject)}" required></div>
       <div class="field full"><label for="em_msg">Message *</label><textarea id="em_msg" name="message" maxlength="5000" style="min-height:190px" placeholder="Write your message. Leave a blank line between paragraphs."></textarea></div>
@@ -574,7 +576,7 @@
       if (aiIn.value.trim().length < 3) { aiIn.focus(); return toast('Tell the AI what the email should say.', true); }
       aiBtn.disabled = true; aiBtn.textContent = 'Writing…'; $('#emErr', m.el).innerHTML = '';
       try {
-        const r = await api('/email/draft', { method: 'POST', body: { prompt: aiIn.value, name: form.name.value, subject: form.subject.value, message: form.message.value, booking_id: booking?.id } });
+        const r = await api('/email/draft', { method: 'POST', body: { prompt: aiIn.value, to: form.to.value, name: form.name.value, subject: form.subject.value, message: form.message.value, booking_id: booking?.id, ...about } });
         if (r.subject && (!form.subject.value.trim() || form.subject.value === subject || form.dataset.aiSubject === form.subject.value)) { form.subject.value = r.subject; form.dataset.aiSubject = r.subject; }
         form.message.value = r.message;
         aiNote.textContent = 'Draft written. Read it carefully and edit anything that isn’t right before you send. To change it, say what to change and tap the button again.';
@@ -744,7 +746,7 @@
     $('#writeEmail').onclick = () => emailModal();
     $$('#view tr[data-id]').forEach(tr => {
       const id = tr.dataset.id, row = rows.find(r => String(r.id) === id);
-      $('[data-reply]', tr).onclick = () => emailModal({ to: row.email, name: row.name, subject: `Re: ${isInq ? row.listing_title || 'your inquiry' : row.subject || 'your message'}` });
+      $('[data-reply]', tr).onclick = () => emailModal({ to: row.email, name: row.name, subject: `Re: ${isInq ? row.listing_title || 'your inquiry' : row.subject || 'your message'}`, about: { [isInq ? 'inquiry_id' : 'message_id']: row.id } });
       $('[data-status]', tr).onchange = async e => { try { await api(`/${name}/${id}`, { method: 'PATCH', body: { status: e.target.value } }); toast('Updated'); refreshCounts(); } catch (er) { toast(er.message, true); } };
       $('[data-del]', tr).onclick = async () => { if (!confirm('Delete this entry?')) return; try { await api(`/${name}/${id}`, { method: 'DELETE' }); tr.remove(); refreshCounts(); } catch (er) { toast(er.message, true); } };
     });

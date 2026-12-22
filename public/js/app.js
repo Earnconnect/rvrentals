@@ -197,7 +197,8 @@
     const close = () => { wrap.remove(); document.documentElement.style.overflow = ''; removeEventListener('keydown', onKey); };
     const onKey = ev => { if (ev.key === 'Escape') close(); };
     addEventListener('keydown', onKey);
-    wrap.addEventListener('mousedown', ev => { if (ev.target === wrap || ev.target.closest('[data-close]')) close(); });
+    // Pressing the dimmed area closes the box. Its scrollbar sits past clientWidth; dragging that must not close it.
+    wrap.addEventListener('mousedown', ev => { if ((ev.target === wrap && ev.clientX < wrap.clientWidth) || ev.target.closest('[data-close]')) close(); });
     const label = m => m % 12 === 0 ? `${m / 12} year${m > 12 ? 's' : ''}` : `${m} month${m > 1 ? 's' : ''}`;
     const draw = () => {
       const keep = formData(form);
