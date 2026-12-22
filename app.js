@@ -18,6 +18,8 @@ const PORT = Number(process.env.PORT) || 3000;
 const BASE_URL = (process.env.BASE_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : `http://localhost:${PORT}`)).replace(/\/$/, '');
 process.env.BASE_URL ||= BASE_URL;
 const STRIPE_KEY = process.env.STRIPE_SECRET_KEY || '';
+// A short name for this deployment (the commit on Vercel; the start time elsewhere), used to address its files.
+const ASSET_VERSION = (process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 10) || Date.now().toString(36);
 const SECURE_COOKIE = BASE_URL.startsWith('https://');
 const SESSION_DAYS = 7;
 
@@ -710,6 +712,9 @@ api.get('/cron/daily', async (req, res) => {
   try { paygate = await reconcilePaygate(); } catch (e) { console.error('PayGate check failed:', e.message); }
   res.json({ paygate, holds: await releaseUnpaidHolds() });
 });
+
+// Which deployment this is. The back office asks before loading its scripts, so it always runs the newest ones.
+api.get('/version', (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ v: ASSET_VERSION }); });
 
 api.get('/seo', async (req, res) => { const u = new URL(str(req.query.path, 500) || '/', 'http://x'); res.json(seoJson(await seoFor(u.pathname, u.search.slice(1)))); });
 
@@ -1603,7 +1608,10 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 
 // Every public page is rendered with its own title, description, canonical URL, structured data and crawlable content.
 // The template lives outside public/ so the CDN never serves it unrendered.
-const PAGE_TEMPLATE = fs.readFileSync(path.join(__dirname, 'views', 'index.html'), 'utf8');
+// Each deployment's scripts and styles get their own address (…?v=abc123), so a browser or a network cache that
+// kept an older copy can never serve it against a newer site.
+const PAGE_TEMPLATE = fs.readFileSync(path.join(__dirname, 'views', 'index.html'), 'utf8')
+  .replace(/(href|src)="(\/(?:css|js)\/[\w.-]+\.(?:css|js))"/g, (m, attr, file) => `${attr}="${file}?v=${ASSET_VERSION}"`);
 app.get(/^\/(?!api\/|uploads\/|admin)[^.]*$/, async (req, res) => {
   const seo = await seoFor(req.path, new URLSearchParams(req.query).toString());
   // Ship the site settings with the page so the app can draw it immediately, without another request first.

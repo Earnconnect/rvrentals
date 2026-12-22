@@ -9,13 +9,29 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/styles.css">
+  <link rel="stylesheet" href="/css/styles.css" id="appCss">
 </head>
 <body class="admin-body">
   <div id="root"><div class="loading"><div class="spinner"></div>Loading…</div></div>
-  <script src="/js/regions.js"></script>
-  <script src="/js/art.js"></script>
-  <script src="/js/tiktok.js"></script>
-  <script src="/js/admin.js"></script>
+  <script>
+    // Load this deployment's own copy of each file (…?v=abc123). Without this, a browser or network cache that kept
+    // an older script would keep running it after the site was updated.
+    (function () {
+      var files = ['regions', 'art', 'tiktok', 'admin'];
+      function load(v) {
+        var q = v ? '?v=' + encodeURIComponent(v) : '';
+        if (v) document.getElementById('appCss').href = '/css/styles.css' + q;
+        (function next(i) {
+          if (i >= files.length) return;
+          var s = document.createElement('script');
+          s.src = '/js/' + files[i] + '.js' + q;
+          s.onload = function () { next(i + 1); };
+          s.onerror = function () { document.getElementById('root').innerHTML = '<div class="loading">The back office could not load. Check your connection and reload the page.</div>'; };
+          document.body.appendChild(s);
+        })(0);
+      }
+      fetch('/api/version', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) { load(d && d.v); }, function () { load(String(Date.now())); });
+    })();
+  </script>
 </body>
 </html>
