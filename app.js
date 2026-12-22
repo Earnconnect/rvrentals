@@ -268,7 +268,9 @@ async function publicBooking(b) {
   const item = await db.prepare(`SELECT * FROM ${TABLE[b.kind]} WHERE id = ?`).get(b.item_id);
   const { admin_notes, stripe_session, hold_warned_at, ...rest } = hydrate(b);
   // How this guest should pay: details written for them, or the standard instructions and payment accounts.
-  return { ...rest, pay_text: String(b.pay_details || mail.standardPayText()).trim(), pay_now: payNow(b), first_month_paid: firstMonthPaid(b), hold_until: holdUntil(b), item_name: item ? await itemLabel(b.kind, item) : 'Unknown', item: item ? hydrate(item) : null };
+  // Where the guest actually goes (their site or pickup place), so the page never sends them to the office by mistake.
+  const arrive = await mail.arrivalPlace(b);
+  return { ...rest, arrive_at: arrive.place, arrive_exact: arrive.exact, arrive_office: arrive.office, pay_text: String(b.pay_details || mail.standardPayText()).trim(), pay_now: payNow(b), first_month_paid: firstMonthPaid(b), hold_until: holdUntil(b), item_name: item ? await itemLabel(b.kind, item) : 'Unknown', item: item ? hydrate(item) : null };
 }
 
 // ---------- unpaid holds ----------
@@ -562,6 +564,19 @@ api.post('/bookings/:code/pay-preference', rateLimit(12, 60000), async (req, res
     mail.queue(mail.staffPayPreference, nb, await unitName(nb));
   }
   res.json(await publicBooking(await db.prepare('SELECT * FROM bookings WHERE id = ?').get(b.id)));
+});
+// The guest says they have sent the payment. Nothing is recorded as paid: staff are told to check their account
+// and record it. A repeat within a few hours doesn't email staff again.
+api.post('/bookings/:code/paid-notice', rateLimit(8, 60000), async (req, res) => {
+  const b = await findBookingForCustomer(req.params.code, req.body?.email);
+  if (b.status === 'cancelled' || b.payment_status === 'paid') throw new HttpError(409, 'This booking does not need payment.');
+  if (b.status === 'pending') throw new HttpError(409, 'We’re still checking availability for your dates. There’s nothing to pay until your booking is confirmed.');
+  const note = str(req.body?.note, 300);
+  const recent = b.paid_claimed_at && Date.parse(String(b.paid_claimed_at).replace(' ', 'T') + 'Z') > Date.now() - 6 * 3600000;
+  await db.prepare("UPDATE bookings SET paid_claimed_at = datetime('now'), paid_claim_note = ? WHERE id = ?").run(note || b.paid_claim_note || null, b.id);
+  const nb = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(b.id);
+  if (!recent) mail.queue(mail.staffPaidNotice, nb, await unitName(nb), round2(payNow(nb)));
+  res.json(await publicBooking(nb));
 });
 // What the site's checkout page needs: the amount due now and the payment buttons to show.
 api.get('/bookings/:code/pay-options', rateLimit(30, 60000), async (req, res) => {
@@ -1064,6 +1079,8 @@ async function syncPayments(bookingId) {
 async function recordPayment(bookingId, { amount, method, note = '', paid_on = todayStr(), by = '' }) {
   await db.prepare('INSERT INTO payments (booking_id, amount, method, note, paid_on, recorded_by) VALUES (?,?,?,?,?,?)')
     .run(bookingId, round2(amount), method, note, paid_on, by);
+  // A recorded payment answers the guest's "I've sent the payment" notice.
+  if (amount > 0) await db.prepare('UPDATE bookings SET paid_claimed_at = NULL, paid_claim_note = NULL WHERE id = ?').run(bookingId);
   await syncPayments(bookingId);
 }
 const bookingWithPayments = async id => ({ booking: hydrate(await db.prepare(`${BOOKINGS_SQL} WHERE b.id = ?`).get(id)), payments: await paymentsOf(id) });
@@ -1259,8 +1276,10 @@ async function bookingStatusFacts(b, unit) {
     : b.status === 'pending' ? `The client is waiting for staff to confirm.${balance > 0 ? ' A payment helps secure the dates.' : ''}`
     : monthly ? (firstMonthPaid(b) ? `Nothing is due right now. The next monthly payment is ${usd(payNow(b))}.` : `The client needs to pay ${usd(payNow(b))} for the first month.`)
     : balance > 0 ? `The client still owes ${usd(balance)}.` : `Nothing is owed. The client only needs to ${b.status === 'checked_in' ? 'enjoy the stay' : 'arrive on the start date'}.`;
+  const arrive = await mail.arrivalPlace(b);
   return [
     `This email is about booking ${b.code}: ${unit}.`,
+    arrive.place ? `Where the guest goes: ${isRv ? `the RV is picked up ${arrive.office ? 'at the business office, ' : 'in '}${arrive.place}${arrive.exact ? '' : ' (the exact pickup address is sent separately)'}` : `their site is ${arrive.exact ? 'at' : 'in'} ${arrive.place}`}. Do not direct them anywhere else.` : 'The exact location of this stay is not on record; do not state an address.',
     `${isRv ? 'Pickup' : 'Check-in'} ${b.start_date} ${isRv ? `at ${s.rv_pickup_time}` : `from ${s.check_in_time}`}; ${isRv ? 'return' : 'check-out'} ${b.end_date} by ${isRv ? s.rv_return_time : s.check_out_time}. ${b.nights} night${b.nights === 1 ? '' : 's'}, ${b.guests} guest${b.guests === 1 ? '' : 's'}${b.rig_info ? `, rig: ${b.rig_info}` : ''}. Today is ${today}. ${timing}`,
     `Booking status: ${BOOKING_STATUS_MEANING[b.status] || b.status}`,
     `Payment status: ${payment}`,
@@ -1273,6 +1292,7 @@ async function bookingStatusFacts(b, unit) {
       : `The ${agreement} has not been sent yet. It is emailed automatically once the booking is confirmed and paid (in full, or the first month of a monthly stay).`) : '',
     balance > 0 && String(b.pay_details || mail.standardPayText()).trim() ? `How this client pays${b.pay_details ? ' (details written for them)' : ''}: ${String(b.pay_details || mail.standardPayText()).trim()}` : '',
     b.pay_preference ? `The client said they would like to pay by ${b.pay_preference}.` : (b.pay_asked_at ? `The client was asked on ${String(b.pay_asked_at).slice(0, 10)} how they would like to pay and has not answered yet.` : ''),
+    b.paid_claimed_at && b.payment_status !== 'paid' ? `On ${String(b.paid_claimed_at).slice(0, 10)} the client said they had sent a payment${b.paid_claim_note ? ` (their note: “${str(b.paid_claim_note, 200)}”)` : ''}. Staff have not recorded it yet, so do not thank them for a payment as if it has been received unless the staff member says it arrived.` : '',
     b.pay_sent_at ? `Payment details were emailed to the client on ${String(b.pay_sent_at).slice(0, 10)}${b.pay_request_amount ? `, asking for ${usd(b.pay_request_amount)}` : ''}${b.pay_due_date ? ` by ${b.pay_due_date}` : ''}.` : '',
     b.notes ? `The client’s own note on the booking: “${str(b.notes, 400)}”` : '',
     `What happens next: ${next}`
@@ -1318,7 +1338,7 @@ async function aiDraft({ prompt, name, to, booking, unit, current, subject, inqu
   const s = getSettings();
   const status = booking ? await bookingStatusFacts(booking, unit) : [...await enquiryFacts({ inquiryId, messageId }), ...await clientHistoryFacts(to)];
   const facts = [
-    `Business: ${s.business_name}. Address: ${s.address}. Office hours: ${s.hours}.`,
+    `Business: ${s.business_name}. Office address: ${s.address} (the business office only; sites and pickups are in several states, so never tell a guest to come to the office unless the facts below say their stay or pickup is there). Office hours: ${s.hours}.`,
     name ? `Recipient’s name: ${name}.` : 'The recipient’s name is not known.',
     `Cancellation policy: ${s.cancellation_policy}`,
     '',

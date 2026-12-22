@@ -180,7 +180,7 @@
       $('#bt').innerHTML = rows.length ? `<table class="tbl"><thead><tr><th>Code</th><th>Guest</th><th>RV / Site</th><th>Dates</th><th>Nights</th><th>Total</th><th>Paid</th><th>Status</th><th>Payment</th></tr></thead><tbody>
         ${rows.map(b => `<tr class="clickable" data-id="${b.id}"><td><strong>${esc(b.code)}</strong></td><td>${esc(b.customer_name)}<br><span class="small muted">${esc(b.customer_email)}</span></td>
           <td>${esc(b.item_name)}<br><span class="small muted">${b.kind === 'rv' ? 'RV rental' : 'RV site'}</span></td><td style="white-space:nowrap">${fmtDate(b.start_date)} →<br>${fmtDate(b.end_date)}</td><td>${b.nights}</td>
-          <td>${money2(b.total)}</td><td>${money2(b.amount_paid)}</td><td>${pill(b.status)}</td><td>${pill(b.payment_status)}</td></tr>`).join('')}
+          <td>${money2(b.total)}</td><td>${money2(b.amount_paid)}</td><td>${pill(b.status)}</td><td>${pill(b.payment_status)}${b.paid_claimed_at && b.payment_status !== 'paid' && b.status !== 'cancelled' ? '<br><span class="small" style="color:var(--sun-deep);font-weight:700">says paid</span>' : ''}</td></tr>`).join('')}
         </tbody></table>` : '<div class="empty" style="border:0">No bookings match these filters.</div>';
       $$('#bt tr[data-id]').forEach(tr => tr.onclick = () => bookingModal(list.find(b => b.id === Number(tr.dataset.id)), bookings));
     };
@@ -222,6 +222,7 @@
           <p style="margin:.6rem 0 0">${pill(b.payment_status)}</p>
         </div>
       </div>
+      ${b.paid_claimed_at && b.payment_status !== 'paid' && b.status !== 'cancelled' ? `<div class="alert alert-warn" style="margin:1rem 0 0"><strong>${esc(b.customer_name.split(' ')[0])} says they’ve sent the payment</strong> (${fmtDate(b.paid_claimed_at)}).${b.paid_claim_note ? ` Their note: “${esc(b.paid_claim_note)}”.` : ''} Check your account, then record it below. Recording it sends their receipt.</div>` : ''}
       <div class="pay-box" id="payBox"><div class="small muted">Loading payments…</div></div>
       ${b.status === 'cancelled' ? '' : `<div class="pay-box" id="payDetails" style="margin-top:.85rem">
         <strong>Payment details for this guest</strong>

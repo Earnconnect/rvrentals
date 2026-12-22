@@ -501,6 +501,22 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .co-item h3 { margin: 0 0 .15rem; font-size: 1.1rem; line-height: 1.25; }
 .co-dates { font-size: .9rem; padding-bottom: 1rem; margin-bottom: .9rem; border-bottom: 1px solid var(--line); }
 @media (max-width: 860px) { .co-grid { grid-template-columns: minmax(0, 1fr); } .co-summary { position: static; order: -1; } }
+/* Booking progress: Requested → Confirmed → Payment → Lease → Move-in */
+.steps-track { list-style: none; margin: 0 0 1.5rem; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); text-align: center; }
+.steps-track li { position: relative; display: grid; justify-items: center; gap: .3rem; padding: 0 .25rem; color: var(--muted); font-size: .86rem; }
+.steps-track li::before { content: ''; position: absolute; top: 15px; left: -50%; width: 100%; height: 3px; background: var(--line); z-index: 0; }
+.steps-track li:first-child::before { display: none; }
+.steps-track li.done::before, .steps-track li.now::before { background: var(--palm-2); }
+.steps-track .dot { position: relative; z-index: 1; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: #fff; border: 2px solid var(--line); font-weight: 700; font-size: .85rem; color: var(--muted); }
+.steps-track li.done .dot { background: var(--palm-2); border-color: var(--palm-2); color: #fff; }
+.steps-track li.now .dot { border-color: var(--sun); color: var(--sun); box-shadow: 0 0 0 4px var(--sun-soft); }
+.steps-track li.done strong, .steps-track li.now strong { color: var(--ink); }
+.steps-track small { color: var(--sun-deep); font-weight: 600; font-size: .76rem; line-height: 1.25; }
+@media (max-width: 560px) { .steps-track li { font-size: .72rem; } .steps-track small { font-size: .68rem; } .steps-track .dot { width: 28px; height: 28px; } .steps-track li::before { top: 13px; } }
+@media print { .steps-track { display: none; } }
+.paid-claim { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.paid-claim-row { display: flex; gap: .5rem; flex-wrap: wrap; }
+.paid-claim-row input { flex: 1; min-width: 200px; }
 .pay-ask { border: 2px solid var(--palm-2); margin-bottom: 1.25rem; }
 .pay-ask .pay-choices .btn { min-width: 110px; }
 .pay-choose { background: var(--palm-soft); border-radius: 12px; padding: .85rem 1rem; margin: 0 0 1rem; }

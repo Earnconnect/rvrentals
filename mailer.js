@@ -293,11 +293,28 @@ export async function paymentDetails(b, itemName) {
     text: plain([`${first}, here's how to pay for your booking ${b.code}.`, '', `Amount to pay: ${money(amount)}`, due ? `Pay by: ${fmtDate(due)}` : '', `Reference: ${b.code}`, '', 'How to pay:', text, '', `View your booking: ${manageUrl(b)}`])
   });
 }
-function arrivalInfo(b) {
-  const s = getSettings();
-  return b.kind === 'rv'
-    ? box(`Pickup is at <strong>${esc(s.rv_pickup_time)}</strong> at ${esc(s.address)}. Please bring your driver’s license, proof of insurance and the security deposit. We’ll walk you through the RV before you head out.`, { title: 'Before you go' })
-    : box(`Check-in begins at <strong>${esc(s.check_in_time)}</strong>. Stop at the office when you arrive at ${esc(s.address)} and we’ll guide you to your site.`, { title: 'When you arrive' });
+// Where a guest actually goes: the site or campground they booked, or the RV's pickup place. The business's own
+// office address is only used for an RV picked up there; sites are in several states and guests never report to
+// the office for them.
+export async function arrivalPlace(b) {
+  const item = TABLE[b.kind] ? await db.prepare(`SELECT * FROM ${TABLE[b.kind]} WHERE id = ?`).get(b.item_id) : null;
+  if (!item) return { place: '', exact: false, office: false };
+  if (b.kind === 'rv') {
+    const pickup = String(item.pickup_location || '').trim();
+    // A pickup location is a town ("Phoenix, AZ"); without one the RV is collected from the main office.
+    return pickup ? { place: pickup, exact: false, office: false } : { place: String(getSettings().address || '').trim(), exact: true, office: true };
+  }
+  const camp = item.campground_id ? await db.prepare('SELECT name, address, location FROM campgrounds WHERE id = ?').get(item.campground_id) : null;
+  const address = String(camp?.address || item.address || '').trim(), town = String(camp?.location || item.location || '').trim();
+  return { place: [camp?.name, address || town].filter(Boolean).join(', '), exact: Boolean(address), office: false, campground: camp?.name || '' };
+}
+async function arrivalInfo(b) {
+  const s = getSettings(), a = await arrivalPlace(b);
+  if (b.kind === 'rv') {
+    const where = a.office ? ` at ${esc(a.place)}` : a.place ? ` in ${esc(a.place)}` : '';
+    return box(`Pickup is at <strong>${esc(s.rv_pickup_time)}</strong>${where}.${a.place && !a.exact ? ' We’ll send you the exact pickup address before your trip.' : ''} Please bring your driver’s license, proof of insurance and the security deposit. We’ll walk you through the RV before you head out.`, { title: 'Before you go' });
+  }
+  return box(`Check-in begins at <strong>${esc(s.check_in_time)}</strong>.${a.place ? ` Your site is ${a.exact || a.campground ? 'at' : 'in'} <strong>${esc(a.place)}</strong>.` : ''} We’ll send you arrival details for your site before your stay. If you need directions sooner, just reply to this email.`, { title: 'When you arrive' });
 }
 const bookingStatus = b => b.payment_status === 'paid' ? { label: 'Paid', tone: 'ok' } : b.status === 'confirmed' ? { label: 'Confirmed', tone: 'ok' } : { label: 'Pending', tone: 'warn' };
 
@@ -321,7 +338,7 @@ export async function bookingReceived(b, itemName, { paymentLink = false } = {})
     subject: `${confirmed ? 'Booking confirmed' : 'Booking received'} · ${b.code}`,
     html: layout({ preheader: `${itemName} · ${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, hero: await unitPhoto(b),
       eyebrow: confirmed ? 'Booking confirmed' : 'Booking received', status: bookingStatus(b), title, intro,
-      body: (askPay ? payAskBox(b) : '') + bookingRows(b, itemName) + (paymentLink || askPay || askLater ? '' : howToPay(b)) + (confirmed ? arrivalInfo(b) : ''),
+      body: (askPay ? payAskBox(b) : '') + bookingRows(b, itemName) + (paymentLink || askPay || askLater ? '' : howToPay(b)) + (confirmed ? await arrivalInfo(b) : ''),
       cta: askPay ? { label: 'Choose how to pay', url: `${manageUrl(b)}#pay` } : { label: paymentLink && !confirmed ? 'View booking & pay' : 'View or manage your booking', url: manageUrl(b) },
       footerNote: `<strong>Cancellation policy:</strong> ${esc(getSettings().cancellation_policy)}` }),
     text: plain([title, '', intro, '', `Confirmation code: ${b.code}`, `${itemName}`, `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, `Total: ${money(b.total)}`, '', askPay ? `Next step: choose how to pay (${wayList}): ${manageUrl(b)}#pay` : `Manage your booking: ${manageUrl(b)}`])
@@ -352,7 +369,7 @@ export async function leaseAgreement(b, itemName, opts) {
     html: layout({ preheader: `${itemName} · ${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, hero: await unitPhoto(b), eyebrow: 'Your agreement', status: { label: 'Paid in full', tone: 'ok' },
       title: `${first}, here’s your ${b.kind === 'rv' ? 'rental agreement' : 'lease agreement'}`,
       intro: `Your booking is confirmed and paid in full, so your ${esc(lease.title)} is ready.`,
-      body: leaseNote(lease) + bookingRows(b, itemName) + arrivalInfo(b), cta: { label: 'View your booking', url: manageUrl(b) } }),
+      body: leaseNote(lease) + bookingRows(b, itemName) + await arrivalInfo(b), cta: { label: 'View your booking', url: manageUrl(b) } }),
     text: plain([`Your ${lease.title} is attached.`, '', `${b.code} · ${itemName}`, `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, '', `View your booking: ${manageUrl(b)}`])
   });
 }
@@ -385,7 +402,7 @@ export async function bookingConfirmed(b, itemName, opts) {
     kind: 'booking_confirmed', to: b.customer_email, subject: `Booking confirmed · ${b.code}`,
     html: layout({ preheader: `See you on ${fmtDate(b.start_date)}!`, hero: await unitPhoto(b), eyebrow: 'You’re all set', status: { label: 'Confirmed', tone: 'ok' },
       title: `You’re confirmed, ${first}!`, intro: `Great news: your ${b.kind === 'rv' ? 'RV rental' : 'RV site'} is confirmed. ${askPay ? 'There’s one step left: choosing how you’d like to pay.' : 'We can’t wait to see you.'}`,
-      body: leaseNote(lease) + (askPay ? payAskBox(b) : '') + bookingRows(b, itemName) + (askPay ? '' : howToPay(b)) + arrivalInfo(b),
+      body: leaseNote(lease) + (askPay ? payAskBox(b) : '') + bookingRows(b, itemName) + (askPay ? '' : howToPay(b)) + await arrivalInfo(b),
       cta: askPay ? { label: 'Choose how to pay', url: `${manageUrl(b)}#pay` } : { label: 'View your booking', url: manageUrl(b) } }),
     text: plain([`You're confirmed, ${first}!`, lease ? `Your ${lease.title} is attached.` : '', '', `${b.code} · ${itemName}`, `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, '',
       askPay ? `Next step: choose how to pay ${money(dueNowOf(b))} (${payWayList()}): ${manageUrl(b)}#pay` : `View your booking: ${manageUrl(b)}`])
@@ -526,6 +543,10 @@ function staff(kind, subject, title, list, extra = '', path = '', tone = 'info')
 export const staffPayPreference = (b, itemName) => staff('staff_pay_preference', `${b.customer_name} wants to pay by ${b.pay_preference} · ${b.code}`, 'A guest chose how to pay',
   [['Wants to pay by', b.pay_preference, true], ['Code', b.code], ['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['Unit', itemName], ['Dates', `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`], ['Balance', money(balanceOf(b))]],
   p(`Open the booking, tap your <strong>${esc(b.pay_preference)}</strong> account under “Payment details for this guest”, and email it to them.`), '#bookings', 'ok');
+export const staffPaidNotice = (b, itemName, due) => staff('staff_paid_notice', `${b.customer_name} says they’ve paid · ${b.code}`, 'A guest says they’ve sent a payment',
+  [['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['Code', b.code, true], ['Unit', itemName], ['Amount due now', money(due), true],
+    b.pay_preference ? ['Paying by', b.pay_preference] : null, ['Balance on the booking', money(balanceOf(b))]],
+  (b.paid_claim_note ? quote(b.paid_claim_note) : '') + p('This is the guest’s word, not a confirmed payment. Check your account, then open the booking and record the payment under <strong>Payments</strong>. That sends their receipt.'), '#bookings', 'warn');
 export const staffNewBooking = (b, itemName) => staff('staff_booking', `New booking ${b.code} · ${itemName} · ${fmtDate(b.start_date)}`, 'New booking',
   [['Code', b.code, true], ['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['Unit', itemName], ['Dates', `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)} (${b.nights} nights)`], ['Total', money(b.total), true], ['Status', b.status], b.pay_preference ? ['Wants to pay by', b.pay_preference, true] : null],
   b.notes ? quote(b.notes) : '', '#bookings', 'ok');
