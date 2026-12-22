@@ -274,6 +274,8 @@ export const DEFAULT_SETTINGS = {
   email: 'bookings@staycamp.online',
   support_email: 'support@staycamp.online',
   notify_email: '',
+  // The inbox that receives clients' replies to any email the site sends (staff only; blank = the business email).
+  reply_email: '',
   // Login for importing RV sites from the RentScout library (staff only; never sent to the public website).
   scout_user: '',
   scout_password: '',

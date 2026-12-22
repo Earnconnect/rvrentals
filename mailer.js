@@ -22,7 +22,9 @@ const isEmail = s => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || ''));
 // The old seeded placeholder address isn't a real inbox; never send staff alerts or replies to it.
 const OLD_PLACEHOLDER = ['hello', 'riseflorals.com'].join('@');
 const realBusinessEmail = s => isEmail(s.email) && s.email !== OLD_PLACEHOLDER ? s.email : '';
-export const replyAddress = () => realBusinessEmail(getSettings());
+// Where a client's reply to any of our emails lands: the reply inbox from Settings, or else the business email.
+const replyTarget = s => isEmail(s.reply_email) ? s.reply_email : process.env.REPLY_TO && isEmail(process.env.REPLY_TO) ? process.env.REPLY_TO : realBusinessEmail(s);
+export const replyAddress = () => replyTarget(getSettings());
 // Reserved example/test domains never receive mail; sending to them only causes bounces.
 const RESERVED = /@(?:[^@]*\.)?(?:example\.(?:com|org|net)|localhost)$|\.(?:test|invalid|example|localhost)$/i;
 export const staffAddress = () => { const s = getSettings(); return isEmail(s.notify_email) ? s.notify_email : realBusinessEmail(s); };
@@ -41,7 +43,7 @@ export async function sendMail({ to, subject, html, text, kind = 'general', repl
       .run(kind, recipients.join(', '), subject, status, provider_id, error);
   if (!API_KEY) { await log('skipped', null, 'Email not configured (RESEND_API_KEY missing)'); return { ok: false, error: 'Email not configured' }; }
   const s = getSettings();
-  const reply = replyTo || realBusinessEmail(s) || undefined;
+  const reply = replyTo || replyTarget(s) || undefined;
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',

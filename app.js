@@ -350,7 +350,7 @@ const api = express.Router();
 
 // Settings the website may see. The business no longer takes calls, so no phone number is ever published.
 function publicSettings() {
-  const { notify_email, google_site_verification, phone, scout_user, scout_password, ai_api_url, ai_model, ai_api_key, ...pub } = getSettings();
+  const { notify_email, reply_email, google_site_verification, phone, scout_user, scout_password, ai_api_url, ai_model, ai_api_key, ...pub } = getSettings();
   pub.locations = (pub.locations || []).map(({ phone, ...l }) => l);
   return { ...pub, payments_enabled: Boolean(STRIPE_KEY) };
 }
@@ -1395,6 +1395,7 @@ admin.put('/settings', async (req, res) => {
       if (new Set(v.map(l => l.state)).size !== v.length) throw new HttpError(400, 'Each state can only be listed once in Locations.');
     }
     if (key === 'support_email') { v = str(v, 160).toLowerCase(); if (v && !EMAIL_RE.test(v)) throw new HttpError(400, 'Support email is not a valid address.'); }
+    if (key === 'reply_email') { v = str(v, 160).toLowerCase(); if (v && !EMAIL_RE.test(v)) throw new HttpError(400, 'Reply inbox is not a valid email address.'); }
     if (key === 'notify_email') { v = str(v, 160).toLowerCase(); if (v && !EMAIL_RE.test(v)) throw new HttpError(400, 'Staff notification email is not a valid address.'); }
     // RentScout login: a blank password keeps the saved one; clearing the username removes both.
     if (key === 'scout_user') { v = str(v, 100); if (!v) await setSetting('scout_password', ''); }
