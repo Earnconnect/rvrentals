@@ -572,6 +572,8 @@ export async function initSchema() {
     polygon_address TEXT, ipn_token TEXT, callback_base TEXT NOT NULL, status TEXT DEFAULT 'pending',
     value_coin REAL, txid_in TEXT, txid_out TEXT, created_at TEXT DEFAULT (datetime('now')), paid_at TEXT);
     CREATE INDEX IF NOT EXISTS idx_paygate_booking ON paygate_payments(booking_id);`);
+  // When we last asked PayGate about a payment that still looks unpaid.
+  if (!await hasColumn('paygate_payments', 'checked_at')) await db.exec('ALTER TABLE paygate_payments ADD COLUMN checked_at TEXT');
   // When the lease agreement was emailed to the guest (blank until the booking is confirmed and paid in full).
   if (!await hasColumn('bookings', 'lease_sent_at')) await db.exec('ALTER TABLE bookings ADD COLUMN lease_sent_at TEXT');
   // Payments recorded before the payment history existed become one entry each, so totals keep adding up.

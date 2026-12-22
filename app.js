@@ -313,11 +313,11 @@ async function stripe(method, endpoint, params) {
 }
 // Online payments are on when PayGate is fully set up, or when a Stripe key is present. PayGate is used when both are.
 const onlinePayments = () => paygateReady() ? 'paygate' : STRIPE_KEY ? 'stripe' : '';
-async function createCheckout(b) {
+async function createCheckout(b, req) {
   if (onlinePayments() === 'paygate') {
     const amount = round2(payNow(b));
     if (!(amount > 0)) throw new HttpError(409, 'This booking does not need payment.');
-    try { return await paygateCheckout({ booking: b, amount, baseUrl: BASE_URL }); }
+    try { return await paygateCheckout({ booking: b, amount, baseUrl: callbackOrigin(req) }); }
     catch (e) { console.error('PayGate checkout failed:', e.message); throw new HttpError(502, 'The payment page could not be opened. Please try again in a moment.'); }
   }
   const item = await getItem(b.kind, b.item_id);
@@ -464,7 +464,7 @@ api.post('/bookings', rateLimit(10, 60000), async (req, res) => {
   const b = await createBooking(req.body || {});
   let checkout_url = null;
   if (onlinePayments()) {
-    try { checkout_url = await createCheckout(b); } catch (e) { console.error('Online checkout failed:', e.message); }
+    try { checkout_url = await createCheckout(b, req); } catch (e) { console.error('Online checkout failed:', e.message); }
   }
   const unit = await unitName(b);
   mail.queue(mail.bookingReceived, b, unit, { paymentLink: Boolean(checkout_url) });
@@ -481,7 +481,11 @@ async function findBookingForCustomer(code, email) {
 const canReview = async b => b.status !== 'cancelled' && b.start_date <= todayStr()
   && !await db.prepare('SELECT 1 FROM testimonials WHERE booking_code = ?').get(b.code);
 api.get('/bookings/:code', rateLimit(30, 60000), async (req, res) => {
-  const b = await findBookingForCustomer(req.params.code, req.query.email);
+  let b = await findBookingForCustomer(req.params.code, req.query.email);
+  // A guest returning from the payment page: if PayGate's own call hasn't arrived, check with PayGate now.
+  if (b.payment_status !== 'paid' && b.status !== 'cancelled') {
+    try { if (await reconcilePaygate(b.id)) b = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(b.id); } catch (e) { console.error('PayGate check failed:', e.message); }
+  }
   res.json({ ...await publicBooking(b), can_review: await canReview(b) });
 });
 api.get('/testimonials', async (req, res) => {
@@ -529,8 +533,49 @@ api.post('/bookings/:code/pay', rateLimit(10, 60000), async (req, res) => {
   const b = await findBookingForCustomer(req.params.code, req.body?.email);
   if (!onlinePayments()) throw new HttpError(400, 'Online payments are not enabled. You can pay at check-in.');
   if (b.payment_status === 'paid' || b.status === 'cancelled') throw new HttpError(409, 'This booking does not need payment.');
-  res.json({ checkout_url: await createCheckout(b) });
+  res.json({ checkout_url: await createCheckout(b, req) });
 });
+// Records a PayGate payment on its booking, once, however it was learned of (PayGate's call, or our own check).
+async function settlePaygate(p, received, txIn = '', txOut = '') {
+  // Claim it first, so the same payment can't be recorded twice.
+  const claim = await db.prepare("UPDATE paygate_payments SET status = 'paid', value_coin = ?, txid_in = ?, txid_out = ?, paid_at = datetime('now') WHERE id = ? AND status = 'pending'")
+    .run(received, txIn, txOut, p.id);
+  if (!claim.changes) return false;
+  // The guest paid the amount asked; what arrives is in USDC after the card provider's fees. Within 15% counts as
+  // the full amount. Anything lower is recorded as what actually arrived, for staff to look at.
+  const amount = received >= p.amount * 0.85 ? p.amount : received;
+  await db.prepare("UPDATE bookings SET status = CASE WHEN status = 'pending' THEN 'confirmed' ELSE status END WHERE id = ?").run(p.booking_id);
+  await recordPayment(p.booking_id, { amount, method: 'Card (online)', note: `PayGate.to · ${received.toFixed(2)} USDC received${amount !== p.amount ? ` of ${p.amount.toFixed(2)} asked` : ''}`, by: 'PayGate' });
+  const paid = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(p.booking_id);
+  if (paid) mail.queue(mail.paymentReceived, paid, await unitName(paid), { amount, method: 'Card (online)', paid_on: todayStr() });
+  return true;
+}
+// Safety net for a payment whose call from PayGate never arrived: ask PayGate about payments started in the last
+// week that still look unpaid. Each is asked at most once every few minutes, as PayGate requests.
+async function reconcilePaygate(bookingId = null) {
+  if (!paygateConfig().endpoint) return 0;
+  const rows = await db.prepare(`SELECT * FROM paygate_payments WHERE status = 'pending' AND ipn_token != '' AND created_at > datetime('now', '-7 days')
+    AND created_at < datetime('now', '-1 minutes') AND (checked_at IS NULL OR checked_at < datetime('now', '-5 minutes'))
+    ${bookingId ? 'AND booking_id = ?' : ''} ORDER BY id DESC LIMIT ?`).all(...(bookingId ? [bookingId, 3] : [25]));
+  let settled = 0;
+  for (const p of rows) {
+    await db.prepare("UPDATE paygate_payments SET checked_at = datetime('now') WHERE id = ?").run(p.id);
+    const s = await paidAccordingToPaygate(p.ipn_token);
+    if (s && Number(s.value_coin) > 0 && await settlePaygate(p, round2(Number(s.value_coin)), '', str(s.txid_out, 100))) settled++;
+  }
+  return settled;
+}
+// The address PayGate calls back must answer directly: a redirect (as from the bare domain to www) may not be
+// followed. So use the address the guest is actually on, when it is one of the site's own.
+function callbackOrigin(req) {
+  try {
+    const base = new URL(BASE_URL), bare = base.hostname.replace(/^www\./, '');
+    const host = String(req?.headers['x-forwarded-host'] || req?.headers.host || '').split(',')[0].trim().toLowerCase();
+    if (base.protocol === 'https:' && [bare, 'www.' + bare].includes(host)) return 'https://' + host;
+  } catch { /* fall through */ }
+  return BASE_URL;
+}
+
 // PayGate calls this when a payment lands. The payment is identified by its one-off reference, proven by PayGate's
 // signature (or, failing that, by asking PayGate directly), and recorded once however many times the call arrives.
 api.get('/payments/paygate/callback', async (req, res) => {
@@ -544,18 +589,7 @@ api.get('/payments/paygate/callback', async (req, res) => {
   if (q.address_in && p.polygon_address && String(q.address_in).toLowerCase() !== p.polygon_address.toLowerCase()) return res.status(403).type('text/plain').send('address mismatch');
   const received = round2(confirmed ? Number(confirmed.value_coin) : value);
   if (!(received > 0)) return res.status(400).type('text/plain').send('no amount');
-  // Claim it first, so a repeated callback can't record the payment twice.
-  const claim = await db.prepare("UPDATE paygate_payments SET status = 'paid', value_coin = ?, txid_in = ?, txid_out = ?, paid_at = datetime('now') WHERE id = ? AND status = 'pending'")
-    .run(received, str(q.txid_in, 100), str(confirmed?.txid_out || q.txid_out, 100), p.id);
-  if (claim.changes) {
-    // The guest paid the amount asked; what arrives is in USDC after the card provider's fees. Within 15% counts as
-    // the full amount. Anything lower is recorded as what actually arrived, for staff to look at.
-    const amount = received >= p.amount * 0.85 ? p.amount : received;
-    await db.prepare("UPDATE bookings SET status = CASE WHEN status = 'pending' THEN 'confirmed' ELSE status END WHERE id = ?").run(p.booking_id);
-    await recordPayment(p.booking_id, { amount, method: 'Card (online)', note: `PayGate.to · ${received.toFixed(2)} USDC received${amount !== p.amount ? ` of ${p.amount.toFixed(2)} asked` : ''}`, by: 'PayGate' });
-    const paid = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(p.booking_id);
-    if (paid) mail.queue(mail.paymentReceived, paid, await unitName(paid), { amount, method: 'Card (online)', paid_on: todayStr() });
-  }
+  await settlePaygate(p, received, str(q.txid_in, 100), str(confirmed?.txid_out || q.txid_out, 100));
   res.type('text/plain').send('ok');
 });
 api.get('/payments/verify', async (req, res) => {
@@ -657,7 +691,10 @@ const chatStatus = async () => { const st = getSettings(); return { online: awai
 // Daily jobs, run by Vercel Cron (see vercel.json). Vercel sends CRON_SECRET as a bearer token when it is set.
 api.get('/cron/daily', async (req, res) => {
   if (process.env.CRON_SECRET && req.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) return res.status(401).json({ error: 'Unauthorized' });
-  res.json({ holds: await releaseUnpaidHolds() });
+  // Check PayGate payments first, so a paid booking isn't released as unpaid.
+  let paygate = 0;
+  try { paygate = await reconcilePaygate(); } catch (e) { console.error('PayGate check failed:', e.message); }
+  res.json({ paygate, holds: await releaseUnpaidHolds() });
 });
 
 api.get('/seo', async (req, res) => { const u = new URL(str(req.query.path, 500) || '/', 'http://x'); res.json(seoJson(await seoFor(u.pathname, u.search.slice(1)))); });
