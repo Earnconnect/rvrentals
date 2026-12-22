@@ -350,7 +350,7 @@ const api = express.Router();
 
 // Settings the website may see. The business no longer takes calls, so no phone number is ever published.
 function publicSettings() {
-  const { notify_email, google_site_verification, phone, scout_user, scout_password, ...pub } = getSettings();
+  const { notify_email, google_site_verification, phone, scout_user, scout_password, ai_api_url, ai_model, ai_api_key, ...pub } = getSettings();
   pub.locations = (pub.locations || []).map(({ phone, ...l }) => l);
   return { ...pub, payments_enabled: Boolean(STRIPE_KEY) };
 }
@@ -1041,6 +1041,71 @@ admin.get('/email', async (req, res) => {
   res.json({ enabled: mail.mailEnabled(), from: mail.mailFrom(), staff_to: mail.staffAddress(), reply_to: mail.replyAddress(), user_email: req.user.email,
     log: await db.prepare('SELECT * FROM email_log ORDER BY id DESC LIMIT 40').all() });
 });
+// ---------- AI email drafts ----------
+// Staff describe what they want to say and the AI service set up in Settings drafts the subject and message.
+// It speaks the widely used "chat completions" format. Nothing is sent to the guest until staff press Send.
+const aiConfig = () => {
+  const s = getSettings();
+  return { url: (s.ai_api_url || process.env.AI_API_URL || '').replace(/\/+$/, ''), model: s.ai_model || process.env.AI_MODEL || '', key: s.ai_api_key || process.env.AI_API_KEY || '' };
+};
+async function aiDraft({ prompt, name, booking, unit, current, subject }) {
+  const { url, model, key } = aiConfig();
+  if (!url || !model || !key) throw new HttpError(400, 'AI writing isn’t set up yet. Add the AI service’s address, model and key under Settings → AI writing.');
+  const s = getSettings(), money = n => '$' + Number(n || 0).toFixed(2);
+  const facts = [
+    `Business: ${s.business_name}. Address: ${s.address}. Office hours: ${s.hours}.`,
+    name ? `Recipient’s name: ${name}.` : 'The recipient’s name is not known.',
+    booking && `This email is about booking ${booking.code}: ${unit}, ${booking.start_date} to ${booking.end_date} (${booking.nights} nights, ${booking.guests} guests). Status: ${booking.status.replace('_', ' ')}. Total ${money(booking.total)}, paid ${money(booking.amount_paid)}, balance ${money(Math.max(0, booking.total - booking.amount_paid))}.`,
+    booking && (booking.kind === 'rv' ? `RV pickup is at ${s.rv_pickup_time} and return by ${s.rv_return_time}.` : `Check-in is from ${s.check_in_time} and check-out by ${s.check_out_time}.`),
+    `Cancellation policy: ${s.cancellation_policy}`
+  ].filter(Boolean).join('\n');
+  const system = `You write emails for the staff of ${s.business_name}, an RV rental, RV site and campground business. Write the email the staff member asks for, to be sent to a client.
+
+Rules:
+- Reply with JSON only, in this exact shape: {"subject": "...", "message": "..."}
+- The message is plain text with a blank line between paragraphs. No markdown, no HTML, no emoji.
+- Do not start with a greeting such as "Hi Maria": the email template adds it. Start with the first sentence of the message.
+- End with a short sign-off on its own line, such as "Thank you," followed by "The ${String(s.business_name).replace(/,?\s+(LLC|Inc\.?|Co\.?)$/i, '')} team".
+- Warm, clear and professional. Short sentences. Usually 60 to 150 words unless asked for more.
+- Use only the facts given below and in the request. Never invent prices, dates, codes, addresses, phone numbers or promises. Never leave placeholders in brackets.
+- Clients reach the business by replying to the email or through the live chat on the website. Do not suggest phoning or visiting the office unless the staff member asks for that.
+- The subject is under 70 characters and says what the email is about.
+
+Facts you may use:
+${facts}`;
+  const user = [`What the staff member wants to say:\n${prompt}`, current && `Their current draft, to improve or rewrite as asked:\nSubject: ${subject || '(none)'}\n${current}`].filter(Boolean).join('\n\n');
+  let res;
+  try {
+    res = await fetch(/\/chat\/completions$/.test(url) ? url : `${url}/chat/completions`, {
+      method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      // No temperature or other tuning: newer models reject anything but their defaults.
+      body: JSON.stringify({ model, max_tokens: 900, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }),
+      signal: AbortSignal.timeout(25000)
+    });
+  } catch (e) { throw new HttpError(400, e.name === 'TimeoutError' ? 'The AI service took too long to answer. Please try again.' : 'Couldn’t reach the AI service. Check its address in Settings → AI writing.'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const why = str(data.error?.message || data.message || data.error || '', 200);
+    throw new HttpError(400, res.status === 401 || res.status === 403 ? 'The AI service didn’t accept the key. Check it in Settings → AI writing.'
+      : res.status === 404 ? `The AI service didn’t recognise the address or the model “${model}”. Check them in Settings → AI writing.`
+      : res.status === 429 ? 'The AI service is busy or out of credit. Please try again in a moment.'
+      : `The AI service answered with an error (${res.status})${why ? ': ' + why : '.'}`);
+  }
+  const text = String(data.choices?.[0]?.message?.content ?? '').trim();
+  if (!text) throw new HttpError(400, 'The AI service returned an empty answer. Please try again.');
+  // The answer should be JSON; some models wrap it in a code block or add a sentence around it.
+  let out = null;
+  try { out = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); } catch {}
+  const message = str(typeof out?.message === 'string' ? out.message : text.replace(/^```\w*\s*|\s*```$/g, ''), 5000);
+  return { subject: str(typeof out?.subject === 'string' ? out.subject : '', 150), message };
+}
+admin.post('/email/draft', async (req, res) => {
+  const body = req.body || {}, prompt = str(body.prompt, 1500);
+  if (prompt.length < 3) throw new HttpError(400, 'Tell the AI what the email should say.');
+  const booking = body.booking_id ? await db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(body.booking_id)) : null;
+  res.json(await aiDraft({ prompt, name: str(body.name, 100), booking, unit: booking ? await unitName(booking) : '', current: str(body.message, 5000), subject: str(body.subject, 150) }));
+});
+
 // A custom email written by staff, to a booking's guest or to any address.
 admin.post('/email/send', async (req, res) => {
   const body = req.body || {};
@@ -1203,7 +1268,11 @@ admin.delete('/chats/:id', async (req, res) => {
 });
 
 // The saved RentScout password never goes back to the browser; the form only learns whether one is saved.
-const adminSettings = () => { const { scout_password, ...s } = getSettings(); return { ...s, scout_password: '', scout_password_set: Boolean(scout_password || process.env.SCOUT_PASSWORD) }; };
+// The same goes for the AI service's key.
+const adminSettings = () => {
+  const { scout_password, ai_api_key, ...s } = getSettings();
+  return { ...s, scout_password: '', scout_password_set: Boolean(scout_password || process.env.SCOUT_PASSWORD), ai_api_key: '', ai_api_key_set: Boolean(ai_api_key || process.env.AI_API_KEY) };
+};
 admin.get('/settings', async (req, res) => res.json(adminSettings()));
 admin.put('/settings', async (req, res) => {
   const body = req.body || {};
@@ -1237,6 +1306,14 @@ admin.put('/settings', async (req, res) => {
     // RentScout login: a blank password keeps the saved one; clearing the username removes both.
     if (key === 'scout_user') { v = str(v, 100); if (!v) await setSetting('scout_password', ''); }
     if (key === 'scout_password') { v = str(v, 200); if (!v || ('scout_user' in body && !str(body.scout_user))) continue; }
+    // AI service: a blank key keeps the saved one; clearing the address removes the key too.
+    if (key === 'ai_api_url') {
+      v = str(v, 300).replace(/\/+$/, '');
+      if (v && !/^https:\/\/[^\s/]+\.[^\s/]+/i.test(v)) throw new HttpError(400, 'The AI service address must start with https://');
+      if (!v) await setSetting('ai_api_key', '');
+    }
+    if (key === 'ai_model') v = str(v, 120);
+    if (key === 'ai_api_key') { v = str(v, 400); if (!v || ('ai_api_url' in body && !str(body.ai_api_url))) continue; }
     if (typeof v === 'string') v = str(v, 5000);
     await setSetting(key, v);
   }

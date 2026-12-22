@@ -556,6 +556,11 @@
       <div class="full" id="emErr"></div>
       <div class="field"><label for="em_to">To *</label><input id="em_to" name="to" type="email" autocomplete="off" value="${esc(to)}" required></div>
       <div class="field"><label for="em_name">Their name (for the greeting)</label><input id="em_name" name="name" autocomplete="off" value="${esc(name)}"></div>
+      <div class="full ai-box">
+        <label for="em_ai">Write it with AI</label>
+        <div class="ai-row"><input id="em_ai" autocomplete="off" maxlength="1500" placeholder="e.g. Remind them the balance is due Friday and thank them for booking"><button type="button" class="btn btn-dark btn-sm" id="emAi">Write with AI</button></div>
+        <p class="small muted" style="margin:.4rem 0 0" id="emAiNote">Say what the email should cover. The AI fills in the subject and message for you to check and edit before sending.</p>
+      </div>
       <div class="field full"><label for="em_subject">Subject *</label><input id="em_subject" name="subject" maxlength="150" value="${esc(subject)}" required></div>
       <div class="field full"><label for="em_msg">Message *</label><textarea id="em_msg" name="message" maxlength="5000" style="min-height:190px" placeholder="Write your message. Leave a blank line between paragraphs."></textarea></div>
       ${booking ? `<p class="full small muted" style="margin:0">Booking ${esc(booking.code)}’s details and a link to it are added under your message.</p>` : ''}
@@ -563,6 +568,22 @@
       <p class="full small muted" style="margin:0">It is sent in your branded email design, starting “Hi ${esc(name.split(' ')[0] || 'their first name')},”. Replies come to your business email.</p>
     </form>`, '<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="emGo">Send email</button>');
     const form = $('#emForm', m.el), btn = $('#emGo', m.el);
+    // AI draft: fills the subject and message from a short instruction. With a message already written, it rewrites that.
+    const aiBtn = $('#emAi', m.el), aiIn = $('#em_ai', m.el), aiNote = $('#emAiNote', m.el);
+    const draft = async () => {
+      if (aiIn.value.trim().length < 3) { aiIn.focus(); return toast('Tell the AI what the email should say.', true); }
+      aiBtn.disabled = true; aiBtn.textContent = 'Writing…'; $('#emErr', m.el).innerHTML = '';
+      try {
+        const r = await api('/email/draft', { method: 'POST', body: { prompt: aiIn.value, name: form.name.value, subject: form.subject.value, message: form.message.value, booking_id: booking?.id } });
+        if (r.subject && (!form.subject.value.trim() || form.subject.value === subject || form.dataset.aiSubject === form.subject.value)) { form.subject.value = r.subject; form.dataset.aiSubject = r.subject; }
+        form.message.value = r.message;
+        aiNote.textContent = 'Draft written. Read it carefully and edit anything that isn’t right before you send. To change it, say what to change and tap the button again.';
+        aiBtn.textContent = 'Rewrite with AI';
+      } catch (e) { $('#emErr', m.el).innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; m.el.scrollTop = 0; aiBtn.textContent = form.message.value.trim() ? 'Rewrite with AI' : 'Write with AI'; }
+      aiBtn.disabled = false;
+    };
+    aiBtn.onclick = draft;
+    aiIn.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); draft(); } };
     btn.onclick = async () => {
       const d = formData(form);
       btn.disabled = true; btn.textContent = 'Sending…'; $('#emErr', m.el).innerHTML = '';
@@ -784,6 +805,15 @@
           <div class="field"><label for="scout_user">RentScout username</label><input id="scout_user" name="scout_user" autocomplete="off" value="${esc(s.scout_user || '')}"></div>
           <div class="field"><label for="scout_password">RentScout password</label><input id="scout_password" name="scout_password" type="password" autocomplete="new-password" placeholder="${s.scout_password_set ? 'Saved. Leave blank to keep it' : 'Enter the password'}">
             <p class="small muted" style="margin:.35rem 0 0">${s.scout_password_set ? 'A password is saved. Type a new one to replace it, or clear the username to remove the login.' : 'No password saved yet.'}</p></div>
+        </div></div>
+      <div class="panel" id="aiPanel"><h3>AI writing</h3>
+        <p class="small muted" style="margin-top:-.25rem">The AI service that drafts emails for you under <strong>Write an email</strong>. It must accept the standard “chat completions” format, which most AI services do. Your key is only ever sent to that service.</p>
+        <div class="form-grid">
+          <div class="field full"><label for="ai_api_url">AI service address</label><input id="ai_api_url" name="ai_api_url" type="url" autocomplete="off" placeholder="https://…/v1" value="${esc(s.ai_api_url || '')}">
+            <p class="small muted" style="margin:.35rem 0 0">The service’s API base address, usually ending in <code>/v1</code>.</p></div>
+          <div class="field"><label for="ai_model">Model name</label><input id="ai_model" name="ai_model" autocomplete="off" placeholder="The model name from your AI service" value="${esc(s.ai_model || '')}"></div>
+          <div class="field"><label for="ai_api_key">API key</label><input id="ai_api_key" name="ai_api_key" type="password" autocomplete="new-password" placeholder="${s.ai_api_key_set ? 'Saved. Leave blank to keep it' : 'Paste the key'}">
+            <p class="small muted" style="margin:.35rem 0 0">${s.ai_api_key_set ? 'A key is saved. Paste a new one to replace it, or clear the address to remove it.' : 'No key saved yet.'}</p></div>
         </div></div>
       <div class="panel" id="seoPanel"><h3>Search engines (SEO)</h3>
         <p class="small muted" style="margin-top:-.25rem">Every rental, campground, RV site and listing automatically gets its own Google title, description and structured data. Here you can fine-tune the home page and connect Google Search Console.</p>

@@ -277,6 +277,10 @@ export const DEFAULT_SETTINGS = {
   // Login for importing RV sites from the RentScout library (staff only; never sent to the public website).
   scout_user: '',
   scout_password: '',
+  // The AI service that drafts emails for staff (staff only; never sent to the public website).
+  ai_api_url: '',
+  ai_model: '',
+  ai_api_key: '',
   // Where the business operates. role: Headquarters | Location | Branch. City and phone are optional.
   locations: [
     { state: 'FL', role: 'Headquarters', city: 'Ocala', phone: '', blurb: 'Our main office in Ocala: RV rental pickup and returns, RV sites and sales.' },
