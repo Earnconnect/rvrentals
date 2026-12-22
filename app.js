@@ -554,6 +554,8 @@ api.post('/bookings/:code/pay-preference', rateLimit(12, 60000), async (req, res
   const method = str(req.body?.method, 40);
   if (!mail.payOptions().includes(method)) throw new HttpError(400, 'Please choose one of the ways to pay shown.');
   if (b.status === 'cancelled' || b.payment_status === 'paid') throw new HttpError(409, 'This booking does not need payment.');
+  // Payment comes after staff have confirmed the booking.
+  if (b.status === 'pending') throw new HttpError(409, 'We’re still checking availability for your dates. We’ll ask how you’d like to pay as soon as your booking is confirmed.');
   if (b.pay_preference !== method) {
     await db.prepare('UPDATE bookings SET pay_preference = ? WHERE id = ?').run(method, b.id);
     const nb = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(b.id);

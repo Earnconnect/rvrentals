@@ -1221,9 +1221,14 @@
     // The ways to pay the guest can choose from (names only; the details are emailed by staff).
     const payChoices = S.pay_options || [];
     // Until they choose, the question sits near the top as a step of its own. After that it lives under "How to pay".
-    const askPay = payChoices.length > 0 && !S.payments_enabled && !b.pay_preference && !b.pay_details && balance > 0 && b.status !== 'cancelled';
+    // It is only asked once staff have confirmed the booking: availability first, payment second.
+    const confirmedStay = ['confirmed', 'checked_in'].includes(b.status);
+    const askPay = payChoices.length > 0 && !S.payments_enabled && !b.pay_preference && !b.pay_details && balance > 0 && confirmedStay;
+    // While a request is pending there is nothing to pay yet, so the payment section waits too.
+    const payWaits = payChoices.length > 0 && b.status === 'pending' && !b.pay_details;
     const next = {
       pending: S.payments_enabled && b.payment_status !== 'paid' ? 'Your dates are held. Complete payment to confirm, or our team will contact you within a few hours.'
+        : payWaits ? 'Your request is in! We’re checking availability for your dates and will confirm by email within a few business hours. Once it’s confirmed, we’ll ask how you’d like to pay. There’s nothing to pay yet.'
         : `Your request is in! Our team will review it and confirm by email within a few business hours.${b.hold_until ? ` Your dates are held until ${fmtDate(b.hold_until)}: please pay or reply to our email by then to keep them.` : ''}`,
       confirmed: `You’re all set. ${isRv ? `Pickup is at ${S.rv_pickup_time} on ${fmtDate(b.start_date)} at ${S.address}. Bring your driver’s license, proof of insurance, and the security deposit.` : `Check-in begins at ${S.check_in_time}. Head to the office when you arrive and we’ll guide you to site ${b.item?.code || ''}.`}`,
       checked_in: 'Enjoy your stay! Message us anytime if you need anything.',
@@ -1239,9 +1244,9 @@
       ${payNote}
       <div class="alert ${b.status === 'cancelled' ? 'alert-warn' : 'alert-ok'}">${esc(next)}</div>
       ${askPay ? `<div class="panel pay-ask no-print" id="pay">
-        <span class="eyebrow">One more step</span>
+        <span class="eyebrow">Next step</span>
         <h3 style="margin:.1rem 0 .3rem">How would you like to pay?</h3>
-        <p class="muted" style="margin:0 0 .8rem">Pick one and we’ll email you the details for it. Nothing is charged now.</p>
+        <p class="muted" style="margin:0 0 .8rem">Your booking is confirmed. <strong>${money2(payNow)}</strong> is due now${monthly && !b.first_month_paid ? ' for your first month' : ''}. Pick one and we’ll email you the details for it.</p>
         <div class="pay-choices">${payChoices.map(o => `<button type="button" class="btn btn-ghost" data-pay-choice="${esc(o)}">${esc(o)}</button>`).join('')}</div>
       </div>` : ''}
       ${['confirmed', 'checked_in', 'completed'].includes(b.status) && (b.payment_status === 'paid' || (b.first_month_paid && b.status !== 'completed')) ? `<p class="no-print" style="margin:0 0 1.25rem"><a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="/api/bookings/${encodeURIComponent(b.code)}/lease.pdf?email=${encodeURIComponent(b.customer_email)}">Download your ${isRv ? 'rental agreement' : 'lease agreement'} (PDF)</a></p>` : ''}
@@ -1274,7 +1279,7 @@
           ${b.deposit ? `<div class="quote-line small muted"><span>Refundable deposit at pickup</span><span>${money2(b.deposit)}</span></div>` : ''}
         </div>
       </div>
-      ${!S.payments_enabled && balance > 0 && b.status !== 'cancelled' && ((b.pay_text || S.payment_instructions || '').trim() || payChoices.length) ? `<div class="panel pay-info" ${askPay ? '' : 'id="pay"'}>
+      ${!S.payments_enabled && balance > 0 && b.status !== 'cancelled' && !payWaits && ((b.pay_text || S.payment_instructions || '').trim() || payChoices.length) ? `<div class="panel pay-info" ${askPay ? '' : 'id="pay"'}>
         <h3>How to pay</h3>
         ${payChoices.length && !b.pay_details && b.pay_preference ? `<div class="pay-choose no-print">
           <p style="margin:0 0 .6rem"><strong>${b.pay_preference ? `You chose to pay by ${esc(b.pay_preference)}.` : 'How would you like to pay?'}</strong> ${b.pay_preference ? 'We’ll email you the details for it. You can change your choice here.' : 'Pick one and we’ll email you the details for it.'}</p>
