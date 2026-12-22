@@ -810,6 +810,16 @@
           <div class="field"><label for="scout_password">RentScout password</label><input id="scout_password" name="scout_password" type="password" autocomplete="new-password" placeholder="${s.scout_password_set ? 'Saved. Leave blank to keep it' : 'Enter the password'}">
             <p class="small muted" style="margin:.35rem 0 0">${s.scout_password_set ? 'A password is saved. Type a new one to replace it, or clear the username to remove the login.' : 'No password saved yet.'}</p></div>
         </div></div>
+      <div class="panel" id="paygatePanel"><h3>Online payments (PayGate.to)</h3>
+        <p class="small muted" style="margin-top:-.25rem">Lets guests pay online by card, Apple Pay, Google Pay, PayPal and more when they book or from their booking page. The money arrives as USDC in your own wallet. Online payments switch on once all three fields are filled in; clear any of them to switch it off.</p>
+        <div class="form-grid">
+          <div class="field full"><label for="paygate_endpoint">Your dedicated PayGate address</label><input id="paygate_endpoint" name="paygate_endpoint" type="url" autocomplete="off" placeholder="https://api-….paygate.to" value="${esc(s.paygate_endpoint || '')}">
+            <p class="small muted" style="margin:.35rem 0 0">From PayGate’s “Get my dedicated endpoint” form. Keep it private: guests never see it.</p></div>
+          <div class="field full"><label for="paygate_wallet">Wallet that gets paid (USDC on Polygon)</label><input id="paygate_wallet" name="paygate_wallet" autocomplete="off" placeholder="0x…" value="${esc(s.paygate_wallet || '')}">
+            <p class="small muted" style="margin:.35rem 0 0">Must be a USDC address on the <strong>Polygon</strong> network that you control. Check every character: money sent to a wrong address can’t be recovered.</p></div>
+          <div class="field full"><label for="paygate_checkout_domain">Checkout domain guests see</label><input id="paygate_checkout_domain" name="paygate_checkout_domain" autocomplete="off" placeholder="pay.${esc(location.hostname.replace(/^www\./, ''))}" value="${esc(s.paygate_checkout_domain || '')}">
+            <p class="small muted" style="margin:.35rem 0 0">A separate address for the payment page. Add it to this site’s domains in Vercel and point it there in your DNS first.</p></div>
+        </div><div id="paygateStatus"><p class="small muted">Checking online payments…</p></div></div>
       <div class="panel" id="aiPanel"><h3>AI writing</h3>
         <p class="small muted" style="margin-top:-.25rem">The AI service that drafts emails for you under <strong>Write an email</strong>. It must accept the standard “chat completions” format, which most AI services do. Your key is only ever sent to that service.</p>
         <div class="form-grid">
@@ -858,6 +868,7 @@
       catch (e) { toast(e.message, true); }
     };
     emailStatus();
+    paygateStatus();
     const sf = $('#sForm');
     const serp = () => {
       const title = sf.seo_title.value.trim() || sf.seo_title.placeholder, desc = sf.seo_description.value.trim() || sf.seo_description.placeholder;
@@ -874,6 +885,21 @@
       try { await api('/password', { method: 'POST', body: formData(ev.target) }); ev.target.reset(); toast('Password updated'); }
       catch (e) { toast(e.message, true); }
     };
+  }
+
+  // Says whether online payments are on, and which part still needs attention.
+  async function paygateStatus() {
+    const box = $('#paygateStatus');
+    if (!box) return;
+    let p;
+    try { p = await api('/paygate/status'); } catch (e) { box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; return; }
+    const lines = [];
+    if (p.endpoint_ok === false) lines.push(`Your PayGate address isn’t answering (${esc(p.endpoint_error || 'no reply')}). Check it was copied in full.`);
+    if (p.domain_ok === false) lines.push(`The checkout domain <strong>${esc(p.domain)}</strong> isn’t passing requests to PayGate yet. Add it to this site’s domains in Vercel, point it there in your DNS, and wait a few minutes.`);
+    box.innerHTML = p.ready && p.endpoint_ok && p.domain_ok
+      ? `<div class="alert alert-ok">Online payments are on. Guests pay on <strong>${esc(p.domain)}</strong>, and ${p.providers} payment methods are available right now.</div>`
+      : p.ready ? `<div class="alert alert-warn">Online payments are switched on, but something isn’t working yet:<ul style="margin:.4rem 0 0;padding-left:1.2rem">${lines.map(l => `<li>${l}</li>`).join('')}</ul></div>`
+      : `<div class="alert alert-warn">Online payments are off${p.active === 'stripe' ? ' through PayGate (Stripe is being used instead)' : ''}. Still needed: ${p.missing.map(esc).join(', ')}.${p.endpoint_ok ? ` Your PayGate address is answering (${p.providers} payment methods available).` : ''}${lines.length ? ' ' + lines.join(' ') : ''}</div>`;
   }
 
   async function emailStatus() {

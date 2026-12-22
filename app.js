@@ -9,6 +9,7 @@ import { db, getSettings, refreshSettings, setSetting, DEFAULT_SETTINGS, hashPas
 import './public/js/regions.js';
 import * as mail from './mailer.js';
 import { leasePdf, leaseDue } from './lease.js';
+import { paygateConfig, paygateReady, paygateCheckout, signedByPaygate, paidAccordingToPaygate, proxyCheckout, paygateStatus, WALLET_RE, cleanDomain } from './paygate.js';
 import { importListing, ImportError } from './importer.js';
 import { seoFor, renderPage, seoJson, sitemapXml, robotsTxt, noteHost } from './seo.js';
 
@@ -50,6 +51,13 @@ app.get('/uploads/:name', async (req, res) => {
 });
 // Every request sees current settings, even when another server instance changed them.
 app.use(async (req, res, next) => { await refreshSettings(); next(); });
+// The PayGate checkout domain (e.g. pay.example.com) points at this site; everything asked of it goes to PayGate.
+app.use((req, res, next) => {
+  const { endpoint, domain } = paygateConfig();
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().split(':')[0].toLowerCase();
+  if (!endpoint || !domain || host !== domain) return next();
+  proxyCheckout(req, res).catch(next);
+});
 // A serverless function can be frozen once it responds, so finish queued emails first.
 if (SERVERLESS) {
   app.use((req, res, next) => {
@@ -303,7 +311,15 @@ async function stripe(method, endpoint, params) {
   if (!res.ok) throw new HttpError(502, json.error?.message || 'Payment provider error.');
   return json;
 }
+// Online payments are on when PayGate is fully set up, or when a Stripe key is present. PayGate is used when both are.
+const onlinePayments = () => paygateReady() ? 'paygate' : STRIPE_KEY ? 'stripe' : '';
 async function createCheckout(b) {
+  if (onlinePayments() === 'paygate') {
+    const amount = round2(payNow(b));
+    if (!(amount > 0)) throw new HttpError(409, 'This booking does not need payment.');
+    try { return await paygateCheckout({ booking: b, amount, baseUrl: BASE_URL }); }
+    catch (e) { console.error('PayGate checkout failed:', e.message); throw new HttpError(502, 'The payment page could not be opened. Please try again in a moment.'); }
+  }
   const item = await getItem(b.kind, b.item_id);
   const session = await stripe('POST', '/checkout/sessions', {
     mode: 'payment',
@@ -350,9 +366,9 @@ const api = express.Router();
 
 // Settings the website may see. The business no longer takes calls, so no phone number is ever published.
 function publicSettings() {
-  const { notify_email, reply_email, google_site_verification, phone, scout_user, scout_password, ai_api_url, ai_model, ai_api_key, ...pub } = getSettings();
+  const { notify_email, reply_email, google_site_verification, phone, paygate_endpoint, paygate_wallet, paygate_checkout_domain, scout_user, scout_password, ai_api_url, ai_model, ai_api_key, ...pub } = getSettings();
   pub.locations = (pub.locations || []).map(({ phone, ...l }) => l);
-  return { ...pub, payments_enabled: Boolean(STRIPE_KEY) };
+  return { ...pub, payments_enabled: Boolean(onlinePayments()) };
 }
 // Public listings change rarely, so let Vercel's CDN serve them for a short while instead of running the function
 // (and querying the database) for every visitor. Bookings always re-check availability on the server.
@@ -447,8 +463,8 @@ api.post('/quote', async (req, res) => {
 api.post('/bookings', rateLimit(10, 60000), async (req, res) => {
   const b = await createBooking(req.body || {});
   let checkout_url = null;
-  if (STRIPE_KEY) {
-    try { checkout_url = await createCheckout(b); } catch (e) { console.error('Stripe checkout failed:', e.message); }
+  if (onlinePayments()) {
+    try { checkout_url = await createCheckout(b); } catch (e) { console.error('Online checkout failed:', e.message); }
   }
   const unit = await unitName(b);
   mail.queue(mail.bookingReceived, b, unit, { paymentLink: Boolean(checkout_url) });
@@ -511,9 +527,36 @@ api.get('/bookings/:code/lease.pdf', rateLimit(10, 60000), async (req, res) => {
 });
 api.post('/bookings/:code/pay', rateLimit(10, 60000), async (req, res) => {
   const b = await findBookingForCustomer(req.params.code, req.body?.email);
-  if (!STRIPE_KEY) throw new HttpError(400, 'Online payments are not enabled. You can pay at check-in.');
+  if (!onlinePayments()) throw new HttpError(400, 'Online payments are not enabled. You can pay at check-in.');
   if (b.payment_status === 'paid' || b.status === 'cancelled') throw new HttpError(409, 'This booking does not need payment.');
   res.json({ checkout_url: await createCheckout(b) });
+});
+// PayGate calls this when a payment lands. The payment is identified by its one-off reference, proven by PayGate's
+// signature (or, failing that, by asking PayGate directly), and recorded once however many times the call arrives.
+api.get('/payments/paygate/callback', async (req, res) => {
+  const p = await db.prepare('SELECT * FROM paygate_payments WHERE token = ?').get(str(req.query.ref, 80));
+  if (!p) return res.status(404).type('text/plain').send('unknown payment');
+  const q = req.query, value = Number(q.value_coin);
+  let genuine = signedByPaygate(p.callback_base, req.originalUrl, req.get('X-PayGate-Signature'), req.get('X-PayGate-Key-Id'));
+  let confirmed = null;
+  if (!genuine) { confirmed = await paidAccordingToPaygate(p.ipn_token); genuine = Boolean(confirmed); }
+  if (!genuine) { console.error(`PayGate callback for ${p.token} rejected: signature not valid and PayGate does not report it paid.`); return res.status(403).type('text/plain').send('not verified'); }
+  if (q.address_in && p.polygon_address && String(q.address_in).toLowerCase() !== p.polygon_address.toLowerCase()) return res.status(403).type('text/plain').send('address mismatch');
+  const received = round2(confirmed ? Number(confirmed.value_coin) : value);
+  if (!(received > 0)) return res.status(400).type('text/plain').send('no amount');
+  // Claim it first, so a repeated callback can't record the payment twice.
+  const claim = await db.prepare("UPDATE paygate_payments SET status = 'paid', value_coin = ?, txid_in = ?, txid_out = ?, paid_at = datetime('now') WHERE id = ? AND status = 'pending'")
+    .run(received, str(q.txid_in, 100), str(confirmed?.txid_out || q.txid_out, 100), p.id);
+  if (claim.changes) {
+    // The guest paid the amount asked; what arrives is in USDC after the card provider's fees. Within 15% counts as
+    // the full amount. Anything lower is recorded as what actually arrived, for staff to look at.
+    const amount = received >= p.amount * 0.85 ? p.amount : received;
+    await db.prepare("UPDATE bookings SET status = CASE WHEN status = 'pending' THEN 'confirmed' ELSE status END WHERE id = ?").run(p.booking_id);
+    await recordPayment(p.booking_id, { amount, method: 'Card (online)', note: `PayGate.to · ${received.toFixed(2)} USDC received${amount !== p.amount ? ` of ${p.amount.toFixed(2)} asked` : ''}`, by: 'PayGate' });
+    const paid = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(p.booking_id);
+    if (paid) mail.queue(mail.paymentReceived, paid, await unitName(paid), { amount, method: 'Card (online)', paid_on: todayStr() });
+  }
+  res.type('text/plain').send('ok');
 });
 api.get('/payments/verify', async (req, res) => {
   if (!STRIPE_KEY) throw new HttpError(400, 'Payments not enabled.');
@@ -1367,6 +1410,8 @@ const adminSettings = () => {
   return { ...s, scout_password: '', scout_password_set: Boolean(scout_password || process.env.SCOUT_PASSWORD), ai_api_key: '', ai_api_key_set: Boolean(ai_api_key || process.env.AI_API_KEY) };
 };
 admin.get('/settings', async (req, res) => res.json(adminSettings()));
+// Whether online payments are set up and each part answers (shown on the Settings page).
+admin.get('/paygate/status', async (req, res) => res.json({ ...await paygateStatus(), active: onlinePayments() }));
 admin.put('/settings', async (req, res) => {
   const body = req.body || {};
   for (const key of Object.keys(DEFAULT_SETTINGS)) {
@@ -1400,6 +1445,14 @@ admin.put('/settings', async (req, res) => {
     // RentScout login: a blank password keeps the saved one; clearing the username removes both.
     if (key === 'scout_user') { v = str(v, 100); if (!v) await setSetting('scout_password', ''); }
     if (key === 'scout_password') { v = str(v, 200); if (!v || ('scout_user' in body && !str(body.scout_user))) continue; }
+    // PayGate.to online payments.
+    if (key === 'paygate_endpoint') { v = str(v, 300).replace(/\/+$/, ''); if (v && !/^https:\/\/[^\s/]+\.[^\s/]+$/i.test(v)) throw new HttpError(400, 'The PayGate address must look like https://api-….paygate.to'); }
+    if (key === 'paygate_wallet') { v = str(v, 60); if (v && !WALLET_RE.test(v)) throw new HttpError(400, 'The wallet address must be a Polygon address: 0x followed by 40 letters and numbers.'); }
+    if (key === 'paygate_checkout_domain') {
+      v = cleanDomain(str(v, 200));
+      if (v && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v)) throw new HttpError(400, 'The checkout domain must look like pay.yourdomain.com');
+      if (v && [new URL(BASE_URL).hostname, 'www.' + new URL(BASE_URL).hostname.replace(/^www\./, ''), new URL(BASE_URL).hostname.replace(/^www\./, '')].includes(v)) throw new HttpError(400, 'The checkout domain must be a separate address such as pay.yourdomain.com, not your website’s own address.');
+    }
     // AI service: a blank key keeps the saved one; clearing the address removes the key too.
     if (key === 'ai_api_url') {
       v = str(v, 300).replace(/\/+$/, '');

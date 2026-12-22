@@ -279,6 +279,11 @@ export const DEFAULT_SETTINGS = {
   // Login for importing RV sites from the RentScout library (staff only; never sent to the public website).
   scout_user: '',
   scout_password: '',
+  // PayGate.to online payments (staff only; never sent to the public website): the business's dedicated PayGate
+  // address, the USDC (Polygon) wallet that is paid, and the checkout domain guests see.
+  paygate_endpoint: '',
+  paygate_wallet: '',
+  paygate_checkout_domain: '',
   // The AI service that drafts emails for staff (staff only; never sent to the public website).
   ai_api_url: '',
   ai_model: '',
@@ -561,6 +566,12 @@ export async function initSchema() {
   }
   // Listings can carry several photos (a JSON list of links). image_url stays as the main photo.
   for (const t of ['rvs', 'campgrounds', 'lots', 'sales']) if (!await hasColumn(t, 'photos')) await db.exec(`ALTER TABLE ${t} ADD COLUMN photos TEXT DEFAULT '[]'`);
+  // Online payments through PayGate.to: one row per payment started.
+  await db.exec(`CREATE TABLE IF NOT EXISTS paygate_payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL UNIQUE, booking_id INTEGER NOT NULL REFERENCES bookings(id), amount REAL NOT NULL,
+    polygon_address TEXT, ipn_token TEXT, callback_base TEXT NOT NULL, status TEXT DEFAULT 'pending',
+    value_coin REAL, txid_in TEXT, txid_out TEXT, created_at TEXT DEFAULT (datetime('now')), paid_at TEXT);
+    CREATE INDEX IF NOT EXISTS idx_paygate_booking ON paygate_payments(booking_id);`);
   // When the lease agreement was emailed to the guest (blank until the booking is confirmed and paid in full).
   if (!await hasColumn('bookings', 'lease_sent_at')) await db.exec('ALTER TABLE bookings ADD COLUMN lease_sent_at TEXT');
   // Payments recorded before the payment history existed become one entry each, so totals keep adding up.
