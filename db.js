@@ -578,6 +578,11 @@ export async function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_paygate_booking ON paygate_payments(booking_id);`);
   // When we last asked PayGate about a payment that still looks unpaid.
   if (!await hasColumn('paygate_payments', 'checked_at')) await db.exec('ALTER TABLE paygate_payments ADD COLUMN checked_at TEXT');
+  // Payment details written for one guest: how they should pay, how much, by when, and when it was emailed.
+  if (!await hasColumn('bookings', 'pay_details')) {
+    await db.exec(`ALTER TABLE bookings ADD COLUMN pay_details TEXT; ALTER TABLE bookings ADD COLUMN pay_due_date TEXT;
+      ALTER TABLE bookings ADD COLUMN pay_request_amount REAL; ALTER TABLE bookings ADD COLUMN pay_sent_at TEXT;`);
+  }
   // When the lease agreement was emailed to the guest (blank until the booking is confirmed and paid in full).
   if (!await hasColumn('bookings', 'lease_sent_at')) await db.exec('ALTER TABLE bookings ADD COLUMN lease_sent_at TEXT');
   // Payments recorded before the payment history existed become one entry each, so totals keep adding up.

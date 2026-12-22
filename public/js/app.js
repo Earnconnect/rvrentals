@@ -1264,8 +1264,11 @@
           ${b.deposit ? `<div class="quote-line small muted"><span>Refundable deposit at pickup</span><span>${money2(b.deposit)}</span></div>` : ''}
         </div>
       </div>
-      ${!S.payments_enabled && balance > 0 && b.status !== 'cancelled' && (S.payment_instructions || '').trim() ? `<div class="panel pay-info">
-        <h3>How to pay</h3><p style="margin:0;white-space:pre-line">${esc(S.payment_instructions.trim())}</p>
+      ${!S.payments_enabled && balance > 0 && b.status !== 'cancelled' && (b.pay_details || S.payment_instructions || '').trim() ? `<div class="panel pay-info">
+        <h3>How to pay</h3>
+        ${b.pay_details && (b.pay_request_amount || b.pay_due_date) ? `<p style="margin:0 0 .6rem"><strong>${b.pay_request_amount ? `Please pay ${money2(b.pay_request_amount)}` : 'Please pay'}${b.pay_due_date ? ` by ${fmtDate(b.pay_due_date)}` : ''}.</strong></p>` : ''}
+        <p style="margin:0;white-space:pre-line">${esc((b.pay_details || S.payment_instructions).trim())}</p>
+        ${b.pay_details ? `<p class="small muted" style="margin:.6rem 0 0">Include your confirmation code <strong>${esc(b.code)}</strong> with your payment.</p>` : ''}
         <p class="small muted" style="margin:.75rem 0 0">${monthly ? `${b.first_month_paid ? 'Next monthly payment' : 'Due now (first month)'}: <strong>${money2(payNow)}</strong>. The rest (${money2(balance - payNow)}) is paid month by month` : `Balance due: <strong>${money2(balance)}</strong>`}. Questions about payment? Email <a href="mailto:${esc(S.email)}">${esc(S.email)}</a>.</p></div>` : ''}
       ${b.can_review ? `<div class="panel review-panel no-print" id="review">
         <h3 style="margin-top:0">How was your ${isRv ? 'trip' : 'stay'}?</h3>

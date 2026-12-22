@@ -1079,6 +1079,35 @@ admin.delete('/blocks/:id', async (req, res) => {
   await db.prepare('DELETE FROM blocks WHERE id = ?').run(Number(req.params.id));
   res.json({ ok: true });
 });
+// Payment details for one guest: how they should pay, how much and by when. Saved on the booking, shown on the
+// guest's booking page and used in their emails; with `send`, also emailed to them now.
+admin.put('/bookings/:id/payment-details', async (req, res) => {
+  const b = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(req.params.id));
+  if (!b) throw new HttpError(404, 'Booking not found.');
+  const body = req.body || {}, send = Boolean(body.send);
+  const details = str(body.details, 3000), due = str(body.due_date, 10);
+  const amount = body.amount === '' || body.amount == null ? null : round2(body.amount);
+  if (due && !isDate(due)) throw new HttpError(400, 'Enter a valid “pay by” date, or leave it empty.');
+  if (amount !== null && !(amount > 0 && amount < 1e6)) throw new HttpError(400, 'Enter an amount greater than $0, or leave it empty to ask for what is due.');
+  if (send) {
+    if (b.status === 'cancelled') throw new HttpError(400, 'This booking is cancelled, so there is nothing to ask the guest to pay.');
+    if (!(details || String(getSettings().payment_instructions || '').trim())) throw new HttpError(400, 'Write how the guest should pay before sending.');
+    if (due && due < todayStr()) throw new HttpError(400, 'The “pay by” date is in the past.');
+    if (!mail.mailEnabled()) throw new HttpError(400, 'Email is not set up. Add RESEND_API_KEY to the .env file.');
+  }
+  await db.prepare('UPDATE bookings SET pay_details = ?, pay_due_date = ?, pay_request_amount = ? WHERE id = ?').run(details || null, due || null, amount, b.id);
+  let sent = false;
+  if (send) {
+    const nb = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(b.id);
+    // With no amount entered, ask for what is due now (the first month of a monthly stay, otherwise the balance).
+    const r = await mail.paymentDetails({ ...nb, pay_request_amount: amount ?? payNow(nb) }, await unitName(nb));
+    // A 400 so staff see the reason (the error handler hides the details of 5xx errors).
+    if (!r.ok) throw new HttpError(400, 'Saved, but the email couldn’t be sent: ' + r.error);
+    await db.prepare("UPDATE bookings SET pay_sent_at = datetime('now') WHERE id = ?").run(b.id);
+    sent = true;
+  }
+  res.json({ sent, to: b.customer_email, booking: hydrate(await db.prepare(`${BOOKINGS_SQL} WHERE b.id = ?`).get(b.id)) });
+});
 admin.post('/bookings/:id/email', async (req, res) => {
   const b = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(req.params.id));
   if (!b) throw new HttpError(404, 'Booking not found.');
@@ -1190,7 +1219,8 @@ async function bookingStatusFacts(b, unit) {
     b.status === 'cancelled' && b.amount_paid > 0 ? `The business still holds ${usd(b.amount_paid)} that this client paid. Whether and how much is refunded follows the cancellation policy and is decided by staff. Do not state a refund amount or date, and do not describe the money as covering a stay, unless the staff member says so.` : '',
     b.status !== 'cancelled' ? (b.lease_sent_at ? `The ${agreement} was emailed to the client on ${String(b.lease_sent_at).slice(0, 10)}. It is for their records; they do not need to sign or return it.`
       : `The ${agreement} has not been sent yet. It is emailed automatically once the booking is confirmed and paid (in full, or the first month of a monthly stay).`) : '',
-    balance > 0 && String(s.payment_instructions || '').trim() ? `How clients pay: ${String(s.payment_instructions).trim()}` : '',
+    balance > 0 && String(b.pay_details || s.payment_instructions || '').trim() ? `How this client pays${b.pay_details ? ' (details written for them)' : ''}: ${String(b.pay_details || s.payment_instructions).trim()}` : '',
+    b.pay_sent_at ? `Payment details were emailed to the client on ${String(b.pay_sent_at).slice(0, 10)}${b.pay_request_amount ? `, asking for ${usd(b.pay_request_amount)}` : ''}${b.pay_due_date ? ` by ${b.pay_due_date}` : ''}.` : '',
     b.notes ? `The client’s own note on the booking: “${str(b.notes, 400)}”` : '',
     `What happens next: ${next}`
   ].filter(Boolean);

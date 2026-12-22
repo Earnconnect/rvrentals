@@ -228,10 +228,32 @@ function bookingRows(b, itemName) {
   ]);
 }
 // The business's own payment instructions (Admin → Settings), shown while there is something left to pay.
+// A booking can carry payment details written for that guest; those replace the standard instructions.
+const payText = b => String(b.pay_details || getSettings().payment_instructions || '').trim();
 const howToPay = b => {
-  const text = String(getSettings().payment_instructions || '').trim();
+  const text = payText(b);
   return text && balanceOf(b) > 0 ? box(esc(text).replace(/\n/g, '<br>'), { tone: 'info', title: 'How to pay' }) : '';
 };
+// Payment details for one guest, sent by staff: how much to pay, by when, and how.
+export async function paymentDetails(b, itemName) {
+  const first = b.customer_name.split(' ')[0];
+  const amount = b.pay_request_amount > 0 ? b.pay_request_amount : balanceOf(b), due = b.pay_due_date || '';
+  const text = payText(b);
+  const what = `${b.kind === 'rv' ? 'RV rental' : 'RV site'} booking`;
+  return sendMail({
+    kind: 'payment_details', to: b.customer_email, subject: `Payment details for your booking · ${b.code}`,
+    html: layout({ preheader: `${money(amount)}${due ? ` due by ${fmtShort(due)}` : ' to pay'} · ${itemName}`, hero: await unitPhoto(b), eyebrow: 'Payment details', status: { label: 'Awaiting payment', tone: 'warn' },
+      title: `${first}, here’s how to pay for your booking`,
+      intro: `To ${b.status === 'pending' ? 'secure' : 'complete'} your ${what}, please pay <strong>${money(amount)}</strong>${due ? ` by <strong>${fmtDate(due)}</strong>` : ''}. The details are below.`,
+      body: rows([['Amount to pay', money(amount), true], due ? ['Pay by', fmtDate(due)] : null, ['Reference to include', b.code, true]])
+        + box(esc(text).replace(/\n/g, '<br>'), { tone: 'info', title: 'How to pay' })
+        + p(`Please include your confirmation code <strong>${esc(b.code)}</strong> with your payment so we can match it to your booking. We’ll email your receipt as soon as it arrives.`)
+        + bookingRows(b, itemName),
+      cta: { label: 'View your booking', url: manageUrl(b) },
+      footerNote: 'Only pay using the details in this email. If anything looks different from what you expected, reply to this email before sending money.' }),
+    text: plain([`${first}, here's how to pay for your booking ${b.code}.`, '', `Amount to pay: ${money(amount)}`, due ? `Pay by: ${fmtDate(due)}` : '', `Reference: ${b.code}`, '', 'How to pay:', text, '', `View your booking: ${manageUrl(b)}`])
+  });
+}
 function arrivalInfo(b) {
   const s = getSettings();
   return b.kind === 'rv'

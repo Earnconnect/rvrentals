@@ -192,6 +192,9 @@
   function bookingModal(b, after) {
     if (!b) return;
     const balance = Math.max(0, b.total - b.amount_paid);
+    // What the guest owes right now: the first month of a monthly stay (then a month at a time), otherwise the balance.
+    const monthlyDue = b.due_now > 0 && b.due_now < b.total;
+    const dueNow = !monthlyDue ? balance : Math.min(balance, b.amount_paid + 0.005 >= b.due_now ? b.due_now : Math.round((b.due_now - b.amount_paid) * 100) / 100);
     const m = modal(`Booking ${b.code}`, `
       <div class="row bk-top">
         <dl class="dl">
@@ -218,6 +221,22 @@
         </div>
       </div>
       <div class="pay-box" id="payBox"><div class="small muted">Loading payments…</div></div>
+      ${b.status === 'cancelled' ? '' : `<div class="pay-box" id="payDetails" style="margin-top:.85rem">
+        <strong>Payment details for this guest</strong>
+        <p class="small muted" style="margin:.2rem 0 .7rem">How ${esc(b.customer_name.split(' ')[0])} should pay you. It shows on their booking page and in their emails, and you can email it to them. Leave it empty to use your standard instructions.</p>
+        <div id="pdErr"></div>
+        <div class="field" style="margin-bottom:.6rem"><label for="pd_details">How to pay</label>
+          <textarea id="pd_details" maxlength="3000" style="min-height:120px" placeholder="e.g. Zelle to payments@yourbusiness.com (STAYCAMPRV LLC), or bank transfer to: Bank name, account name, routing and account number.">${esc(b.pay_details || '')}</textarea>
+          <button type="button" class="btn btn-ghost btn-sm" id="pdStd" style="margin-top:.4rem">Use my standard instructions</button></div>
+        <div class="row" style="margin-bottom:.6rem">
+          <div class="field" style="margin:0"><label for="pd_amount">Amount to ask for ($)</label><input id="pd_amount" type="number" min="0" step="0.01" placeholder="${dueNow.toFixed(2)} (due now)" value="${b.pay_request_amount ? Number(b.pay_request_amount).toFixed(2) : ''}"></div>
+          <div class="field" style="margin:0"><label for="pd_due">Pay by (optional)</label><input id="pd_due" type="date" value="${esc(b.pay_due_date || '')}"></div>
+        </div>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
+          <button type="button" class="btn btn-ghost btn-sm" id="pdSave">Save details</button>
+          <button type="button" class="btn btn-dark btn-sm" id="pdSend">✉ Email payment details to guest</button>
+          <span class="small muted">${b.pay_sent_at ? `Last emailed ${fmtDate(b.pay_sent_at)}.` : 'Not emailed yet.'}</span>
+        </div></div>`}
       ${b.status === 'cancelled' ? '' : `<p class="small muted" style="margin:.85rem 0 0"><strong>${b.kind === 'rv' ? 'Rental agreement' : 'Lease agreement'}:</strong>
         ${b.lease_sent_at ? `emailed to the guest on ${fmtDate(b.lease_sent_at)}.` : ['confirmed', 'checked_in'].includes(b.status) && (b.payment_status === 'paid' || (b.due_now > 0 && b.amount_paid + 0.005 >= b.due_now)) ? 'ready. It goes out with the next confirmation you send.' : 'emailed to the guest as a PDF once this booking is confirmed and paid in full.'}
         <a href="/api/admin/bookings/${b.id}/lease.pdf" target="_blank" rel="noopener">${b.lease_sent_at ? 'View the PDF' : 'Preview the PDF'}</a></p>`}
@@ -246,6 +265,26 @@
     $('#bkSave', m.el).onclick = save;
     $$('[data-quick]', m.el).forEach(btn => btn.onclick = () => { f.status.value = btn.dataset.quick; save(); });
     paymentsPanel($('#payBox', m.el), b, updated => { m.close(); after?.(); bookingModal(updated, after); });
+    // Payment details for this guest: save them, or save and email them.
+    if ($('#payDetails', m.el)) {
+      const pd = { details: $('#pd_details', m.el), amount: $('#pd_amount', m.el), due: $('#pd_due', m.el), err: $('#pdErr', m.el) };
+      $('#pdStd', m.el).onclick = async () => {
+        try { const st = await api('/settings'); pd.details.value = (st.payment_instructions || '').trim(); if (!pd.details.value) toast('You have no standard instructions yet. Add them under Settings → Payments.', true); }
+        catch (e) { toast(e.message, true); }
+      };
+      const submit = async (send, btn) => {
+        if (send && !confirm(`Email these payment details to ${b.customer_email}?\n\nCheck the account details carefully first: the guest will pay to exactly what is written.`)) return;
+        const label = btn.textContent;
+        btn.disabled = true; btn.textContent = send ? 'Sending…' : 'Saving…'; pd.err.innerHTML = '';
+        try {
+          const r = await api(`/bookings/${b.id}/payment-details`, { method: 'PUT', body: { details: pd.details.value, amount: pd.amount.value, due_date: pd.due.value, send } });
+          toast(r.sent ? `Payment details emailed to ${r.to}` : 'Payment details saved');
+          m.close(); after?.(); bookingModal(r.booking, after);
+        } catch (e) { pd.err.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; btn.disabled = false; btn.textContent = label; }
+      };
+      $('#pdSave', m.el).onclick = e => submit(false, e.currentTarget);
+      $('#pdSend', m.el).onclick = e => submit(true, e.currentTarget);
+    }
     $('[data-compose]', m.el).onclick = () => { m.close(); emailModal({ to: b.customer_email, name: b.customer_name, subject: `About your booking ${b.code}`, booking: b }); };
     $('[data-resend]', m.el).onclick = async e => {
       const btn = e.currentTarget; btn.disabled = true;
