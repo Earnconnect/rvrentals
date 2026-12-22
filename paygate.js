@@ -34,9 +34,8 @@ export function paygateConfig() {
     endpoint: String(s.paygate_endpoint || process.env.PAYGATE_ENDPOINT || '').trim().replace(/\/+$/, ''),
     wallet: String(s.paygate_wallet || process.env.PAYGATE_WALLET || '').trim(),
     domain: cleanDomain(s.paygate_checkout_domain || process.env.PAYGATE_CHECKOUT_DOMAIN),
-    // One payment method every guest is sent straight to (a provider id such as "creditcard"), or blank to let
-    // the guest choose from PayGate's own list.
-    provider: String(s.paygate_provider ?? '').trim().toLowerCase()
+    // The payment methods offered as buttons on the site's own checkout page (PayGate provider ids).
+    methods: (Array.isArray(s.paygate_methods) ? s.paygate_methods : []).map(m => String(m).trim().toLowerCase()).filter(m => /^[a-z0-9_-]{1,40}$/.test(m))
   };
 }
 export const paygateReady = () => { const c = paygateConfig(); return Boolean(c.endpoint && WALLET_RE.test(c.wallet) && c.domain); };
@@ -51,9 +50,9 @@ async function getJson(url) {
 }
 
 // Starts one payment: asks PayGate for a one-off receiving address tied to a callback only this payment has, then
-// returns the hosted page where the guest chooses how to pay.
-export async function paygateCheckout({ booking, amount, baseUrl }) {
-  const { endpoint, wallet, domain, provider } = paygateConfig();
+// returns the page to send the guest to: one payment method's own page, or (with no method) PayGate's list.
+export async function paygateCheckout({ booking, amount, baseUrl, provider = '' }) {
+  const { endpoint, wallet, domain } = paygateConfig();
   if (!paygateReady()) throw new Error('PayGate is not fully set up.');
   const token = crypto.randomBytes(18).toString('hex');
   const callbackBase = `${baseUrl}/api/payments/paygate/callback`;
@@ -75,6 +74,32 @@ export function signedByPaygate(callbackBase, originalUrl, signature, keyId = 'v
   try { return crypto.createVerify('RSA-SHA256').update(callbackBase + (i === -1 ? '' : originalUrl.slice(i))).end().verify(pem, signature, 'base64'); }
   catch { return false; }
 }
+// What each method is called on the checkout page. Anything not listed uses PayGate's own name for it.
+const METHOD_LABELS = {
+  creditcard: ['Credit or debit card', 'Visa, Mastercard and more'], stripe: ['Card with Link', 'US and EU cards'], paypal: ['PayPal', 'Pay with your PayPal account'],
+  applepay: ['Apple Pay', 'On iPhone, iPad and Mac'], googlepay: ['Google Pay', 'Cards saved to your Google account'], venmo: ['Venmo', 'US Venmo accounts'],
+  cashapp: ['Cash App', 'US Cash App accounts'], revolut: ['Revolut', 'EU and EEA accounts'], robinhood: ['Robinhood', 'US Robinhood accounts'], interac: ['Interac', 'Canadian bank accounts']
+};
+// PayGate's current list of payment methods, remembered for a few minutes so the checkout page stays quick.
+let providerCache = { at: 0, list: [] };
+export async function paygateProviders() {
+  const { endpoint } = paygateConfig();
+  if (!endpoint) return [];
+  if (Date.now() - providerCache.at < 5 * 60000 && providerCache.list.length) return providerCache.list;
+  try {
+    const p = await getJson(`${endpoint}/control/provider-status/`);
+    providerCache = { at: Date.now(), list: (p.providers || []).map(x => ({ id: String(x.id), name: String(x.provider_name || x.id), status: String(x.status || ''), fees: String(x.fees || ''), min: Number(x.minimum_amount) || 0, currency: String(x.minimum_currency || 'USD') })) };
+  } catch { /* keep the last list we had */ }
+  return providerCache.list;
+}
+// The buttons to show for a payment of this size: the methods staff chose, where PayGate offers them in US dollars
+// and the amount meets the method's minimum.
+export async function checkoutMethods(amount) {
+  const { methods } = paygateConfig(), live = await paygateProviders();
+  return methods.map(id => live.find(x => x.id === id)).filter(x => x && x.status !== 'inactive' && x.currency === 'USD' && amount >= x.min)
+    .map(x => ({ id: x.id, label: METHOD_LABELS[x.id]?.[0] || x.name, note: METHOD_LABELS[x.id]?.[1] || '' }));
+}
+
 // A second opinion straight from PayGate, for a callback whose signature could not be checked.
 export async function paidAccordingToPaygate(ipnToken) {
   const { endpoint } = paygateConfig();
@@ -121,10 +146,10 @@ export async function proxyCheckout(req, res) {
 export async function paygateStatus() {
   const { endpoint, wallet, domain } = paygateConfig();
   const missing = [!endpoint && 'your dedicated PayGate address', !WALLET_RE.test(wallet) && 'your USDC (Polygon) wallet address', !domain && 'your checkout domain'].filter(Boolean);
-  const out = { ready: !missing.length, missing, endpoint_ok: null, providers: 0, domain_ok: null, domain, provider: paygateConfig().provider, list: [] };
+  const out = { ready: !missing.length, missing, endpoint_ok: null, providers: 0, domain_ok: null, domain, methods: paygateConfig().methods, list: [] };
   if (endpoint) {
     try { const p = await getJson(`${endpoint}/control/provider-status/`); out.providers = (p.providers || []).filter(x => x.status === 'active').length; out.endpoint_ok = true;
-      out.list = (p.providers || []).map(x => ({ id: String(x.id), name: String(x.provider_name || x.id), status: String(x.status || ''), fees: String(x.fees || ''), min: `${x.minimum_amount ?? ''} ${x.minimum_currency || ''}`.trim() })); }
+      out.list = (p.providers || []).map(x => ({ id: String(x.id), name: METHOD_LABELS[x.id]?.[0] || String(x.provider_name || x.id), status: String(x.status || ''), fees: String(x.fees || ''), min: `${x.minimum_amount ?? ''} ${x.minimum_currency || ''}`.trim() })); }
     catch (e) { out.endpoint_ok = false; out.endpoint_error = e.message; }
   }
   if (domain) {

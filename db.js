@@ -284,8 +284,8 @@ export const DEFAULT_SETTINGS = {
   paygate_endpoint: '',
   paygate_wallet: '',
   paygate_checkout_domain: '',
-  // The payment method guests are sent straight to; blank lets them choose from PayGate's list.
-  paygate_provider: 'creditcard',
+  // The payment methods shown as buttons on the site's own checkout page.
+  paygate_methods: ['creditcard', 'paypal', 'applepay', 'googlepay'],
   // The AI service that drafts emails for staff (staff only; never sent to the public website).
   ai_api_url: '',
   ai_model: '',

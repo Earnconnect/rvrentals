@@ -819,10 +819,9 @@
             <p class="small muted" style="margin:.35rem 0 0">Must be a USDC address on the <strong>Polygon</strong> network that you control. Check every character: money sent to a wrong address can’t be recovered.</p></div>
           <div class="field full"><label for="paygate_checkout_domain">Checkout domain guests see</label><input id="paygate_checkout_domain" name="paygate_checkout_domain" autocomplete="off" placeholder="pay.${esc(location.hostname.replace(/^www\./, ''))}" value="${esc(s.paygate_checkout_domain || '')}">
             <p class="small muted" style="margin:.35rem 0 0">A separate address for the payment page. Add it to this site’s domains in Vercel and point it there in your DNS first.</p></div>
-          <div class="field full"><label for="paygate_provider">Payment method guests are sent to</label><select id="paygate_provider" name="paygate_provider" data-saved="${esc(s.paygate_provider ?? '')}">
-              <option value="" ${s.paygate_provider ? '' : 'selected'}>Let the guest choose from PayGate’s list</option>
-              ${s.paygate_provider ? `<option value="${esc(s.paygate_provider)}" selected>${esc(s.paygate_provider === 'creditcard' ? 'Credit / debit card' : s.paygate_provider)}</option>` : ''}</select>
-            <p class="small muted" style="margin:.35rem 0 0">Pick one method to send every guest straight to it, skipping the list of options. Which methods work depends on the guest’s country. Every method is run by an outside payment company, which may ask a first-time payer for their details before the card.</p></div>
+          <div class="field full"><label>Payment buttons on your checkout page</label>
+            <div class="pay-methods" id="payMethods" data-saved="${esc(JSON.stringify(s.paygate_methods || []))}"><span class="small muted">Loading the payment methods PayGate offers…</span></div>
+            <p class="small muted" style="margin:.45rem 0 0">Guests pick one of these on your own checkout page. A method only shows when the amount meets its minimum, and every method is run by an outside payment company that may ask a first-time payer for their details. A “More ways to pay” link to PayGate’s full list is always shown underneath.</p></div>
         </div><div id="paygateStatus"><p class="small muted">Checking online payments…</p></div></div>
       <div class="panel" id="aiPanel"><h3>AI writing</h3>
         <p class="small muted" style="margin-top:-.25rem">The AI service that drafts emails for you under <strong>Write an email</strong>. It must accept the standard “chat completions” format, which most AI services do. Your key is only ever sent to that service.</p>
@@ -868,6 +867,9 @@
       const d = formData(ev.target);
       const body = { ...d, tax_rate: Number(d.tax_pct) / 100, amenities: d.amenities_text.split('\n').map(x => x.trim()).filter(Boolean), rv_addons: getRv(), lot_addons: getLot(), faq: getFaq(), locations: getLoc() };
       delete body.tax_pct; delete body.amenities_text;
+      // The ticked payment buttons, sent only once the list has loaded so a list that didn't load never wipes them.
+      const payTicks = $$('#payMethods [data-pay-method]');
+      if (payTicks.length) body.paygate_methods = payTicks.filter(x => x.checked).map(x => x.value);
       try { await api('/settings', { method: 'PUT', body }); toast('Settings saved'); settings(); }
       catch (e) { toast(e.message, true); }
     };
@@ -897,16 +899,15 @@
     if (!box) return;
     let p;
     try { p = await api('/paygate/status'); } catch (e) { box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; return; }
-    // Fill the payment-method list with what PayGate offers right now, with each one's fee and minimum.
-    const sel = $('#paygate_provider');
-    if (sel && p.list?.length) {
-      const saved = sel.dataset.saved || '';
-      const label = x => `${x.id === 'creditcard' ? 'Credit / debit card' : x.name}${x.id === 'creditcard' ? ` (${x.name})` : ''} · fee ${x.fees} · min ${x.min}${x.status !== 'active' ? ' · ' + x.status : ''}`;
-      sel.innerHTML = `<option value="">Let the guest choose from PayGate’s list</option>`
-        + [...p.list].sort((a, b) => (b.id === 'creditcard') - (a.id === 'creditcard')).map(x => `<option value="${esc(x.id)}">${esc(label(x))}</option>`).join('')
-        + (saved && !p.list.some(x => x.id === saved) ? `<option value="${esc(saved)}">${esc(saved)} (no longer offered)</option>` : '');
-      sel.value = saved;
-    }
+    // Fill the tick list with what PayGate offers right now, with each method's fee and minimum. Ticked ones come first.
+    const ticks = $('#payMethods');
+    if (ticks && p.list?.length) {
+      let saved = [];
+      try { saved = JSON.parse(ticks.dataset.saved || '[]'); } catch {}
+      const order = id => { const i = saved.indexOf(id); return i === -1 ? 999 : i; };
+      ticks.innerHTML = [...p.list].sort((a, b) => order(a.id) - order(b.id)).map(x => `<label class="check" style="margin:0"><input type="checkbox" data-pay-method value="${esc(x.id)}" ${saved.includes(x.id) ? 'checked' : ''}>
+        <span>${esc(x.name)} <span class="small muted">· fee ${esc(x.fees)} · min ${esc(x.min)}${x.status !== 'active' ? ' · ' + esc(x.status) : ''}</span></span></label>`).join('');
+    } else if (ticks) ticks.innerHTML = '<span class="small muted">Enter your PayGate address and save, then choose the payment methods here.</span>';
     const lines = [];
     if (p.endpoint_ok === false) lines.push(`Your PayGate address isn’t answering (${esc(p.endpoint_error || 'no reply')}). Check it was copied in full.`);
     if (p.domain_ok === false) lines.push(`The checkout domain <strong>${esc(p.domain)}</strong> isn’t passing requests to PayGate yet. Add it to this site’s domains in Vercel, point it there in your DNS, and wait a few minutes.`);

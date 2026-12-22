@@ -107,6 +107,7 @@
     [/^\/sales$/, sales],
     [/^\/sales\/(\d+)$/, saleDetail],
     [/^\/booking\/([A-Za-z0-9-]+)$/, bookingView],
+    [/^\/checkout\/([A-Za-z0-9-]+)$/, checkoutView],
     [/^\/manage$/, manage],
     [/^\/contact$/, contact],
     [/^\/policies$/, policies],
@@ -1105,6 +1106,94 @@
       } catch (err) { $('#iqMsg').innerHTML = `<div class="alert alert-error">${esc(err.message)}</div>`; }
       btn.disabled = false;
     };
+  }
+
+  // ---------------- checkout ----------------
+  // The site's own payment page: what is being paid for, the amount due now, and a button for each way to pay.
+  // Each button hands the guest to that method's own secure page; this page prepares them for what they'll see there.
+  const PAY_ICONS = {
+    creditcard: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6.5 15h4"/>',
+    stripe: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6.5 15h4"/>',
+    paypal: '<path d="M7 20l2-13h6a4 4 0 010 8h-4l-1 5z"/>',
+    applepay: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+    googlepay: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+    other: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>'
+  };
+  const payIcon = id => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PAY_ICONS[id] || '<path d="M3 10l9-6 9 6v9a1 1 0 01-1 1H4a1 1 0 01-1-1z"/><path d="M9 20v-6h6v6"/>'}</svg>`;
+  async function checkoutView([code], q) {
+    const email = q.email || '';
+    const qs = qsOf({ email });
+    let b, opts;
+    try { [b, opts] = await Promise.all([api(`/bookings/${encodeURIComponent(code)}${qs}`), api(`/bookings/${encodeURIComponent(code)}/pay-options${qs}`)]); }
+    catch (e) {
+      app.innerHTML = `<div class="container" style="max-width:640px"><div class="empty" style="margin:3rem 0"><h3>We couldn’t open that payment</h3><p>${esc(e.message)}</p><a class="btn btn-primary" href="/manage">Find my booking</a></div></div>`;
+      return;
+    }
+    const isRv = b.kind === 'rv', bookingUrl = `/booking/${encodeURIComponent(b.code)}${qs}`;
+    const balance = Math.max(0, b.total - b.amount_paid);
+    const monthly = opts.payable && opts.amount + 0.005 < balance;
+    // Apple Pay only works in Apple's own browsers.
+    const methods = opts.methods.filter(m => m.id !== 'applepay' || 'ApplePaySession' in window);
+    const summary = `<aside class="panel co-summary">
+        <div class="co-item"><div class="detail-media">${art(b.kind, b.item)}</div>
+          <div><span class="eyebrow">${isRv ? 'RV rental' : 'RV site'}</span><h3>${esc(b.item_name)}</h3><p class="small muted" style="margin:0">Booking ${esc(b.code)}</p></div></div>
+        <dl class="dl co-dates">
+          <dt>${isRv ? 'Pickup' : 'Check-in'}</dt><dd>${fmtDate(b.start_date)}</dd>
+          <dt>${isRv ? 'Return' : 'Check-out'}</dt><dd>${fmtDate(b.end_date)}</dd>
+          <dt>Stay</dt><dd>${b.nights} night${b.nights > 1 ? 's' : ''} · ${b.guests} guest${b.guests > 1 ? 's' : ''}</dd>
+        </dl>
+        <div class="quote-line"><span>${b.nights} night${b.nights > 1 ? 's' : ''}</span><span>${money2(b.base)}</span></div>
+        ${(b.addons || []).map(a => `<div class="quote-line"><span>${esc(a.name)}</span><span>${money2(a.amount)}</span></div>`).join('')}
+        ${b.fees ? `<div class="quote-line"><span>Cleaning & prep fee</span><span>${money2(b.fees)}</span></div>` : ''}
+        <div class="quote-line"><span>Taxes</span><span>${money2(b.tax)}</span></div>
+        <div class="quote-line total"><span>Total</span><span>${money2(b.total)}</span></div>
+        ${b.amount_paid > 0 ? `<div class="quote-line"><span>Paid so far</span><span>${money2(b.amount_paid)}</span></div>` : ''}
+        ${opts.payable ? `<div class="quote-line due-now"><span>${monthly ? 'Due now (first month)' : 'Due now'}</span><span>${money2(opts.amount)}</span></div>` : ''}
+        ${monthly ? `<p class="small muted" style="margin:.6rem 0 0">The remaining ${money2(balance - opts.amount)} is paid a month at a time.</p>` : ''}
+        ${b.deposit ? `<p class="small muted" style="margin:.6rem 0 0">A refundable deposit of ${money2(b.deposit)} is collected at pickup, not here.</p>` : ''}
+      </aside>`;
+    const main = !opts.payable ? `<div class="panel"><h2 style="margin-top:0">${b.status === 'cancelled' ? 'This booking was cancelled' : 'Nothing to pay right now'}</h2>
+          <p class="muted">${b.status === 'cancelled' ? 'There is nothing to pay on a cancelled booking.' : b.payment_status === 'paid' ? 'This booking is paid in full. Thank you!' : 'You’re up to date. We’ll let you know when the next payment is due.'}</p>
+          <a class="btn btn-primary" href="${bookingUrl}">View your booking</a></div>`
+      : opts.provider !== 'paygate' ? `<div class="panel"><h2 style="margin-top:0">Pay ${money2(opts.amount)}</h2><p class="muted">Continue to our secure payment page to finish.</p>
+          <button class="btn btn-primary" data-method="">Continue to payment</button></div>`
+      : `<div class="panel co-pay">
+          <h2 style="margin-top:0">Choose how to pay</h2>
+          <p class="muted" style="margin-top:-.25rem">You’re paying <strong>${money2(opts.amount)}</strong>${monthly ? ' for your first month' : ''}. Pick a method to continue.</p>
+          <div id="coErr"></div>
+          <div class="co-methods">
+            ${methods.map(m => `<button type="button" class="co-method" data-method="${esc(m.id)}">${payIcon(m.id)}<span><strong>${esc(m.label)}</strong>${m.note ? `<small>${esc(m.note)}</small>` : ''}</span>${icon('arrow')}</button>`).join('')}
+            ${opts.more ? `<button type="button" class="co-method co-more" data-method="other">${payIcon('other')}<span><strong>${methods.length ? 'More ways to pay' : 'See ways to pay'}</strong><small>Other cards, wallets and bank options</small></span>${icon('arrow')}</button>` : ''}
+          </div>
+          <div class="co-steps">
+            <h3>What happens next</h3>
+            <ol>
+              <li><strong>You go to our payment partner’s secure page.</strong> It opens on their website, not ours, so the address in your browser will change.</li>
+              <li><strong>First time paying this way? They ask for a few details.</strong> Usually your name, phone number, date of birth and address, to verify the payment. It takes about two minutes.</li>
+              <li><strong>You pay ${money2(opts.amount)}, and that’s it.</strong> We email your receipt and confirm your booking as soon as the payment reaches us, usually within a few minutes.</li>
+            </ol>
+          </div>
+          <div class="assurance" style="margin-top:1.25rem">
+            <div>${icon('lock')}Your card details go to the payment company only. We never see or store them.</div>
+            <div>${icon('mail')}Trouble paying? <a href="mailto:${esc(S.email)}">${esc(S.email)}</a></div></div>
+        </div>`;
+    app.innerHTML = `<div class="container co-wrap">
+      <div class="crumbs"><a href="${bookingUrl}">Your booking</a> / Payment</div>
+      <div class="co-head"><span class="eyebrow">Secure checkout</span><h1>Complete your booking</h1></div>
+      <div class="co-grid"><div>${main}
+        <p class="small muted" style="margin:1rem 0 0">Already paid? It can take a few minutes to show. <a href="${bookingUrl}">View your booking</a></p></div>${summary}</div>
+      <div style="height:3rem"></div></div>`;
+    $$('[data-method]', app).forEach(btn => btn.onclick = async () => {
+      const all = $$('[data-method]', app);
+      all.forEach(x => { x.disabled = true; });
+      btn.classList.add('busy');
+      try { const r = await api(`/bookings/${encodeURIComponent(b.code)}/pay`, { method: 'POST', body: { email, method: btn.dataset.method || undefined } }); location.href = r.checkout_url; }
+      catch (e) {
+        const box = $('#coErr');
+        if (box) box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; else toast(e.message, true);
+        all.forEach(x => { x.disabled = false; }); btn.classList.remove('busy');
+      }
+    });
   }
 
   async function bookingView([code], q) {

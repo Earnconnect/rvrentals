@@ -9,7 +9,7 @@ import { db, getSettings, refreshSettings, setSetting, DEFAULT_SETTINGS, hashPas
 import './public/js/regions.js';
 import * as mail from './mailer.js';
 import { leasePdf, leaseDue } from './lease.js';
-import { paygateConfig, paygateReady, paygateCheckout, signedByPaygate, paidAccordingToPaygate, proxyCheckout, paygateStatus, WALLET_RE, cleanDomain } from './paygate.js';
+import { paygateConfig, paygateReady, paygateCheckout, checkoutMethods, signedByPaygate, paidAccordingToPaygate, proxyCheckout, paygateStatus, WALLET_RE, cleanDomain } from './paygate.js';
 import { importListing, ImportError } from './importer.js';
 import { seoFor, renderPage, seoJson, sitemapXml, robotsTxt, noteHost } from './seo.js';
 
@@ -313,11 +313,17 @@ async function stripe(method, endpoint, params) {
 }
 // Online payments are on when PayGate is fully set up, or when a Stripe key is present. PayGate is used when both are.
 const onlinePayments = () => paygateReady() ? 'paygate' : STRIPE_KEY ? 'stripe' : '';
-async function createCheckout(b, req) {
+// With PayGate, a guest first lands on the site's own checkout page (no method yet) and picks how to pay there;
+// `method` is the button they pressed, or 'other' for PayGate's full list.
+const checkoutPagePath = b => `/checkout/${encodeURIComponent(b.code)}?email=${encodeURIComponent(b.customer_email)}`;
+async function createCheckout(b, req, method) {
   if (onlinePayments() === 'paygate') {
     const amount = round2(payNow(b));
     if (!(amount > 0)) throw new HttpError(409, 'This booking does not need payment.');
-    try { return await paygateCheckout({ booking: b, amount, baseUrl: callbackOrigin(req) }); }
+    if (method === undefined || method === null || method === '') return checkoutPagePath(b);
+    const provider = method === 'other' ? '' : str(method, 40).toLowerCase();
+    if (provider && !(await checkoutMethods(amount)).some(m => m.id === provider)) throw new HttpError(400, 'That payment method isn’t available for this booking. Please choose another.');
+    try { return await paygateCheckout({ booking: b, amount, baseUrl: callbackOrigin(req), provider }); }
     catch (e) { console.error('PayGate checkout failed:', e.message); throw new HttpError(502, 'The payment page could not be opened. Please try again in a moment.'); }
   }
   const item = await getItem(b.kind, b.item_id);
@@ -366,7 +372,7 @@ const api = express.Router();
 
 // Settings the website may see. The business no longer takes calls, so no phone number is ever published.
 function publicSettings() {
-  const { notify_email, reply_email, google_site_verification, phone, paygate_endpoint, paygate_wallet, paygate_checkout_domain, paygate_provider, scout_user, scout_password, ai_api_url, ai_model, ai_api_key, ...pub } = getSettings();
+  const { notify_email, reply_email, google_site_verification, phone, paygate_endpoint, paygate_wallet, paygate_checkout_domain, paygate_provider, paygate_methods, scout_user, scout_password, ai_api_url, ai_model, ai_api_key, ...pub } = getSettings();
   pub.locations = (pub.locations || []).map(({ phone, ...l }) => l);
   return { ...pub, payments_enabled: Boolean(onlinePayments()) };
 }
@@ -533,7 +539,14 @@ api.post('/bookings/:code/pay', rateLimit(10, 60000), async (req, res) => {
   const b = await findBookingForCustomer(req.params.code, req.body?.email);
   if (!onlinePayments()) throw new HttpError(400, 'Online payments are not enabled. You can pay at check-in.');
   if (b.payment_status === 'paid' || b.status === 'cancelled') throw new HttpError(409, 'This booking does not need payment.');
-  res.json({ checkout_url: await createCheckout(b, req) });
+  res.json({ checkout_url: await createCheckout(b, req, req.body?.method) });
+});
+// What the site's checkout page needs: the amount due now and the payment buttons to show.
+api.get('/bookings/:code/pay-options', rateLimit(30, 60000), async (req, res) => {
+  const b = await findBookingForCustomer(req.params.code, req.query.email);
+  const amount = round2(payNow(b)), payable = b.status !== 'cancelled' && b.payment_status !== 'paid' && amount > 0;
+  const paygate = onlinePayments() === 'paygate';
+  res.json({ amount, payable, provider: onlinePayments(), methods: paygate && payable ? await checkoutMethods(amount) : [], more: paygate && payable });
 });
 // Records a PayGate payment on its booking, once, however it was learned of (PayGate's call, or our own check).
 async function settlePaygate(p, received, txIn = '', txOut = '') {
@@ -1485,7 +1498,10 @@ admin.put('/settings', async (req, res) => {
     // PayGate.to online payments.
     if (key === 'paygate_endpoint') { v = str(v, 300).replace(/\/+$/, ''); if (v && !/^https:\/\/[^\s/]+\.[^\s/]+$/i.test(v)) throw new HttpError(400, 'The PayGate address must look like https://api-….paygate.to'); }
     if (key === 'paygate_wallet') { v = str(v, 60); if (v && !WALLET_RE.test(v)) throw new HttpError(400, 'The wallet address must be a Polygon address: 0x followed by 40 letters and numbers.'); }
-    if (key === 'paygate_provider') { v = str(v, 40).toLowerCase(); if (v && !/^[a-z0-9_-]+$/.test(v)) throw new HttpError(400, 'Choose a payment method from the list.'); }
+    if (key === 'paygate_methods') {
+      if (!Array.isArray(v)) throw new HttpError(400, 'Invalid payment methods.');
+      v = [...new Set(v.map(m => str(m, 40).toLowerCase()).filter(m => /^[a-z0-9_-]+$/.test(m)))].slice(0, 12);
+    }
     if (key === 'paygate_checkout_domain') {
       v = cleanDomain(str(v, 200));
       if (v && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v)) throw new HttpError(400, 'The checkout domain must look like pay.yourdomain.com');

@@ -293,7 +293,7 @@ export async function seoFor(pathname, search = '') {
     return { ...base, canonical: `${BASE_URL()}/legal/${slug}`, title: withBrand(names[slug], b), description: `${names[slug]} for ${b.full}.`,
       jsonld: [breadcrumbs([['Legal', '/legal/terms'], [names[slug], `/legal/${slug}`]])], body: section(names[slug], `${names[slug]} for ${b.full}.`) };
   }
-  if (p === '/manage' || /^\/booking\//.test(p)) {
+  if (p === '/manage' || /^\/(booking|checkout)\//.test(p)) {
     return { ...base, robots: 'noindex, nofollow', title: withBrand(p === '/manage' ? 'Manage Your Booking' : 'Your Booking', b), description: 'View, pay for or cancel your booking.', body: '' };
   }
   return notFound(b);
