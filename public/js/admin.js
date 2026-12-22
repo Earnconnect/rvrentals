@@ -892,7 +892,7 @@
       <div class="panel"><h3>RV site add-ons</h3><div id="lotAdd"></div></div>
       <div class="panel" id="emailPanel"><h3>Email</h3><div class="form-grid">
         <div class="field full"><label>Staff notification email</label><input name="notify_email" type="email" placeholder="${esc(s.email)}" value="${esc(s.notify_email || '')}">
-          <p class="small muted" style="margin:.35rem 0 0">New bookings, guest cancellations, inquiries, contact messages and chats that arrive while you’re away are sent here. Leave blank to use the business email.</p></div>
+          <p class="small muted" style="margin:.35rem 0 0">New bookings, guest cancellations, inquiries, contact messages and chats that arrive while you’re away are sent here. Leave blank to send them to your reply inbox below, or to the business email if that is blank too.</p></div>
         <div class="field full"><label for="reply_email">Reply inbox</label><input id="reply_email" name="reply_email" type="email" autocomplete="off" placeholder="${esc(s.email)}" value="${esc(s.reply_email || '')}">
           <p class="small muted" style="margin:.35rem 0 0">When a client replies to any email the site sends (confirmations, receipts, leases, invitations, your own emails), the reply lands here. Leave blank to use the business email.</p></div>
       </div><div id="emailStatus"><p class="small muted">Loading email status…</p></div></div>

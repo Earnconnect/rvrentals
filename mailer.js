@@ -27,7 +27,9 @@ const replyTarget = s => isEmail(s.reply_email) ? s.reply_email : process.env.RE
 export const replyAddress = () => replyTarget(getSettings());
 // Reserved example/test domains never receive mail; sending to them only causes bounces.
 const RESERVED = /@(?:[^@]*\.)?(?:example\.(?:com|org|net)|localhost)$|\.(?:test|invalid|example|localhost)$/i;
-export const staffAddress = () => { const s = getSettings(); return isEmail(s.notify_email) ? s.notify_email : realBusinessEmail(s); };
+// Alerts for staff go to the staff notification email; without one, to the reply inbox (the address the owner
+// actually reads); without that either, to the business email.
+export const staffAddress = () => { const s = getSettings(); return isEmail(s.notify_email) ? s.notify_email : isEmail(s.reply_email) ? s.reply_email : realBusinessEmail(s); };
 
 // ---------- sending ----------
 // For previewing designs (scripts/preview-emails.js): collect emails here instead of sending them.
@@ -295,15 +297,19 @@ export async function bookingReceived(b, itemName, { paymentLink = false } = {})
   const intro = confirmed ? `Your ${b.kind === 'rv' ? 'RV rental' : 'RV site'} is confirmed. Here’s everything you need for your trip.`
     : paymentLink ? 'Your dates are being held. Complete your payment to confirm the booking, or pay at check-in and our team will confirm it shortly.'
     : 'Your dates are held while our team reviews your request. We’ll confirm by email within a few business hours.';
+  // With payment accounts set up and no choice made yet, the email asks how they'd like to pay.
+  const askPay = !paymentLink && !b.pay_preference && !b.pay_details && balanceOf(b) > 0 && payOptions().length > 0;
+  const ways = payOptions(), wayList = ways.length > 1 ? `${ways.slice(0, -1).join(', ')} or ${ways.at(-1)}` : ways[0] || '';
   return sendMail({
     kind: 'booking_received', to: b.customer_email,
     subject: `${confirmed ? 'Booking confirmed' : 'Booking received'} · ${b.code}`,
     html: layout({ preheader: `${itemName} · ${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, hero: await unitPhoto(b),
       eyebrow: confirmed ? 'Booking confirmed' : 'Booking received', status: bookingStatus(b), title, intro,
-      body: bookingRows(b, itemName) + (paymentLink ? '' : howToPay(b)) + (confirmed ? arrivalInfo(b) : ''),
-      cta: { label: paymentLink && !confirmed ? 'View booking & pay' : 'View or manage your booking', url: manageUrl(b) },
+      body: (askPay ? box(`<strong>One more step: how would you like to pay?</strong> You can pay by ${esc(wayList)}. Tap the button below to choose and we’ll email you the details for it.`, { tone: 'info', title: 'Payment' }) : '')
+        + bookingRows(b, itemName) + (paymentLink || askPay ? '' : howToPay(b)) + (confirmed ? arrivalInfo(b) : ''),
+      cta: askPay ? { label: 'Choose how to pay', url: `${manageUrl(b)}#pay` } : { label: paymentLink && !confirmed ? 'View booking & pay' : 'View or manage your booking', url: manageUrl(b) },
       footerNote: `<strong>Cancellation policy:</strong> ${esc(getSettings().cancellation_policy)}` }),
-    text: plain([title, '', intro, '', `Confirmation code: ${b.code}`, `${itemName}`, `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, `Total: ${money(b.total)}`, '', `Manage your booking: ${manageUrl(b)}`])
+    text: plain([title, '', intro, '', `Confirmation code: ${b.code}`, `${itemName}`, `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, `Total: ${money(b.total)}`, '', askPay ? `One more step: choose how to pay (${wayList}): ${manageUrl(b)}#pay` : `Manage your booking: ${manageUrl(b)}`])
   });
 }
 // ---------- lease agreement ----------

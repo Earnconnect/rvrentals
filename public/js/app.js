@@ -545,9 +545,6 @@
           <div class="field"><label for="bName">Full name</label><input id="bName" name="name" autocomplete="name" required value="${esc(guest.name || '')}"></div>
           <div class="field"><label for="bEmail">Email</label><input id="bEmail" name="email" type="email" autocomplete="email" required value="${esc(guest.email || '')}"></div>
           <div class="field"><label for="bPhone">Mobile phone</label><input id="bPhone" name="phone" type="tel" autocomplete="tel" required value="${esc(guest.phone || '')}"></div>
-          ${!S.payments_enabled && (S.pay_options || []).length ? `<div class="field"><label for="bPay">How would you like to pay?</label>
-            <select id="bPay" name="pay_preference"><option value="">I’ll decide later</option>${S.pay_options.map(o => `<option ${o === st.pay_preference ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>
-            <p class="small muted" style="margin:.3rem 0 0">Nothing is charged now. We’ll email you the details for the option you pick.</p></div>` : ''}
           <div class="field"><label for="bNotes">Notes for our team <span class="muted">(optional)</span></label><textarea id="bNotes" name="notes" placeholder="${isRv ? 'Delivery address, arrival time, questions…' : 'Arrival time, pets, slide-out side…'}">${esc(st.notes || '')}</textarea></div>
           <label class="check field"><input type="checkbox" name="agree" required> <span>I agree to the <a href="/legal/terms" target="_blank">Terms of Service</a> and <a href="/legal/cancellation" target="_blank">Cancellation Policy</a>, and have read the <a href="/legal/privacy" target="_blank">Privacy Policy</a>.${isRv ? ' The driver is 25+ with a valid license.' : ''}</span></label>
           <button class="btn btn-primary btn-block" type="submit">${S.payments_enabled ? `Continue to secure payment · ${money2(qt.due_now ?? qt.total)}` : 'Request booking'}</button>
@@ -556,7 +553,6 @@
       $('#bookForm', el).oninput = ev => {
         const f = formData(ev.currentTarget);
         st.notes = f.notes;
-        st.pay_preference = f.pay_preference || '';
         saveGuest({ name: f.name, email: f.email, phone: f.phone });
       };
       $('#bookForm', el).onsubmit = async ev => {
@@ -568,7 +564,7 @@
           const res = await api('/bookings', {
             method: 'POST', body: {
               kind, item_id: item.id, start: st.start, end: st.end, guests: st.guests, addons: [...st.addons],
-              rig_length: st.rig_length, rig_type: st.rig_type, name: f.name, email: f.email, phone: f.phone, pay_preference: f.pay_preference || '',
+              rig_length: st.rig_length, rig_type: st.rig_type, name: f.name, email: f.email, phone: f.phone,
               notes: (st.mode === 'long' ? `[Monthly stay: ${stayLabel(qt.nights)}] ` : '') + (f.notes || ''), agree: !!f.agree
             }
           });
@@ -1224,6 +1220,8 @@
     const payNow = b.pay_now ?? balance, monthly = b.due_now > 0 && payNow < balance - 0.005;
     // The ways to pay the guest can choose from (names only; the details are emailed by staff).
     const payChoices = S.pay_options || [];
+    // Until they choose, the question sits near the top as a step of its own. After that it lives under "How to pay".
+    const askPay = payChoices.length > 0 && !S.payments_enabled && !b.pay_preference && !b.pay_details && balance > 0 && b.status !== 'cancelled';
     const next = {
       pending: S.payments_enabled && b.payment_status !== 'paid' ? 'Your dates are held. Complete payment to confirm, or our team will contact you within a few hours.'
         : `Your request is in! Our team will review it and confirm by email within a few business hours.${b.hold_until ? ` Your dates are held until ${fmtDate(b.hold_until)}: please pay or reply to our email by then to keep them.` : ''}`,
@@ -1240,6 +1238,12 @@
       </div>
       ${payNote}
       <div class="alert ${b.status === 'cancelled' ? 'alert-warn' : 'alert-ok'}">${esc(next)}</div>
+      ${askPay ? `<div class="panel pay-ask no-print" id="pay">
+        <span class="eyebrow">One more step</span>
+        <h3 style="margin:.1rem 0 .3rem">How would you like to pay?</h3>
+        <p class="muted" style="margin:0 0 .8rem">Pick one and we’ll email you the details for it. Nothing is charged now.</p>
+        <div class="pay-choices">${payChoices.map(o => `<button type="button" class="btn btn-ghost" data-pay-choice="${esc(o)}">${esc(o)}</button>`).join('')}</div>
+      </div>` : ''}
       ${['confirmed', 'checked_in', 'completed'].includes(b.status) && (b.payment_status === 'paid' || (b.first_month_paid && b.status !== 'completed')) ? `<p class="no-print" style="margin:0 0 1.25rem"><a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="/api/bookings/${encodeURIComponent(b.code)}/lease.pdf?email=${encodeURIComponent(b.customer_email)}">Download your ${isRv ? 'rental agreement' : 'lease agreement'} (PDF)</a></p>` : ''}
       <div class="panel" style="margin-bottom:1.25rem">
         <div style="display:grid;grid-template-columns:160px 1fr;gap:1.25rem;align-items:center">
@@ -1270,9 +1274,9 @@
           ${b.deposit ? `<div class="quote-line small muted"><span>Refundable deposit at pickup</span><span>${money2(b.deposit)}</span></div>` : ''}
         </div>
       </div>
-      ${!S.payments_enabled && balance > 0 && b.status !== 'cancelled' && ((b.pay_text || S.payment_instructions || '').trim() || payChoices.length) ? `<div class="panel pay-info" id="pay">
+      ${!S.payments_enabled && balance > 0 && b.status !== 'cancelled' && ((b.pay_text || S.payment_instructions || '').trim() || payChoices.length) ? `<div class="panel pay-info" ${askPay ? '' : 'id="pay"'}>
         <h3>How to pay</h3>
-        ${payChoices.length && !b.pay_details ? `<div class="pay-choose no-print">
+        ${payChoices.length && !b.pay_details && b.pay_preference ? `<div class="pay-choose no-print">
           <p style="margin:0 0 .6rem"><strong>${b.pay_preference ? `You chose to pay by ${esc(b.pay_preference)}.` : 'How would you like to pay?'}</strong> ${b.pay_preference ? 'We’ll email you the details for it. You can change your choice here.' : 'Pick one and we’ll email you the details for it.'}</p>
           <div class="pay-choices">${payChoices.map(o => `<button type="button" class="btn btn-sm ${o === b.pay_preference ? 'btn-dark' : 'btn-ghost'}" data-pay-choice="${esc(o)}">${esc(o)}</button>`).join('')}</div>
         </div>` : ''}
