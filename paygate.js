@@ -33,7 +33,10 @@ export function paygateConfig() {
   return {
     endpoint: String(s.paygate_endpoint || process.env.PAYGATE_ENDPOINT || '').trim().replace(/\/+$/, ''),
     wallet: String(s.paygate_wallet || process.env.PAYGATE_WALLET || '').trim(),
-    domain: cleanDomain(s.paygate_checkout_domain || process.env.PAYGATE_CHECKOUT_DOMAIN)
+    domain: cleanDomain(s.paygate_checkout_domain || process.env.PAYGATE_CHECKOUT_DOMAIN),
+    // One payment method every guest is sent straight to (a provider id such as "creditcard"), or blank to let
+    // the guest choose from PayGate's own list.
+    provider: String(s.paygate_provider ?? '').trim().toLowerCase()
   };
 }
 export const paygateReady = () => { const c = paygateConfig(); return Boolean(c.endpoint && WALLET_RE.test(c.wallet) && c.domain); };
@@ -50,7 +53,7 @@ async function getJson(url) {
 // Starts one payment: asks PayGate for a one-off receiving address tied to a callback only this payment has, then
 // returns the hosted page where the guest chooses how to pay.
 export async function paygateCheckout({ booking, amount, baseUrl }) {
-  const { endpoint, wallet, domain } = paygateConfig();
+  const { endpoint, wallet, domain, provider } = paygateConfig();
   if (!paygateReady()) throw new Error('PayGate is not fully set up.');
   const token = crypto.randomBytes(18).toString('hex');
   const callbackBase = `${baseUrl}/api/payments/paygate/callback`;
@@ -59,7 +62,8 @@ export async function paygateCheckout({ booking, amount, baseUrl }) {
   await db.prepare('INSERT INTO paygate_payments (token, booking_id, amount, polygon_address, ipn_token, callback_base) VALUES (?,?,?,?,?,?)')
     .run(token, booking.id, amount, w.polygon_address_in || '', w.ipn_token || '', callbackBase);
   // address_in arrives already URL-encoded and is passed on exactly as given.
-  return `https://${domain}/pay.php?address=${w.address_in}&amount=${amount.toFixed(2)}&email=${encodeURIComponent(booking.customer_email)}&currency=USD&domain=${encodeURIComponent(domain)}`;
+  const common = `address=${w.address_in}&amount=${amount.toFixed(2)}&email=${encodeURIComponent(booking.customer_email)}&currency=USD`;
+  return provider ? `https://${domain}/process-payment.php?${common}&provider=${encodeURIComponent(provider)}` : `https://${domain}/pay.php?${common}&domain=${encodeURIComponent(domain)}`;
 }
 
 // True when the callback really came from PayGate: the signature covers our callback address plus the query string
@@ -117,9 +121,10 @@ export async function proxyCheckout(req, res) {
 export async function paygateStatus() {
   const { endpoint, wallet, domain } = paygateConfig();
   const missing = [!endpoint && 'your dedicated PayGate address', !WALLET_RE.test(wallet) && 'your USDC (Polygon) wallet address', !domain && 'your checkout domain'].filter(Boolean);
-  const out = { ready: !missing.length, missing, endpoint_ok: null, providers: 0, domain_ok: null, domain };
+  const out = { ready: !missing.length, missing, endpoint_ok: null, providers: 0, domain_ok: null, domain, provider: paygateConfig().provider, list: [] };
   if (endpoint) {
-    try { const p = await getJson(`${endpoint}/control/provider-status/`); out.providers = (p.providers || []).filter(x => x.status === 'active').length; out.endpoint_ok = true; }
+    try { const p = await getJson(`${endpoint}/control/provider-status/`); out.providers = (p.providers || []).filter(x => x.status === 'active').length; out.endpoint_ok = true;
+      out.list = (p.providers || []).map(x => ({ id: String(x.id), name: String(x.provider_name || x.id), status: String(x.status || ''), fees: String(x.fees || ''), min: `${x.minimum_amount ?? ''} ${x.minimum_currency || ''}`.trim() })); }
     catch (e) { out.endpoint_ok = false; out.endpoint_error = e.message; }
   }
   if (domain) {

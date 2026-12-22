@@ -366,7 +366,7 @@ const api = express.Router();
 
 // Settings the website may see. The business no longer takes calls, so no phone number is ever published.
 function publicSettings() {
-  const { notify_email, reply_email, google_site_verification, phone, paygate_endpoint, paygate_wallet, paygate_checkout_domain, scout_user, scout_password, ai_api_url, ai_model, ai_api_key, ...pub } = getSettings();
+  const { notify_email, reply_email, google_site_verification, phone, paygate_endpoint, paygate_wallet, paygate_checkout_domain, paygate_provider, scout_user, scout_password, ai_api_url, ai_model, ai_api_key, ...pub } = getSettings();
   pub.locations = (pub.locations || []).map(({ phone, ...l }) => l);
   return { ...pub, payments_enabled: Boolean(onlinePayments()) };
 }
@@ -1485,6 +1485,7 @@ admin.put('/settings', async (req, res) => {
     // PayGate.to online payments.
     if (key === 'paygate_endpoint') { v = str(v, 300).replace(/\/+$/, ''); if (v && !/^https:\/\/[^\s/]+\.[^\s/]+$/i.test(v)) throw new HttpError(400, 'The PayGate address must look like https://api-….paygate.to'); }
     if (key === 'paygate_wallet') { v = str(v, 60); if (v && !WALLET_RE.test(v)) throw new HttpError(400, 'The wallet address must be a Polygon address: 0x followed by 40 letters and numbers.'); }
+    if (key === 'paygate_provider') { v = str(v, 40).toLowerCase(); if (v && !/^[a-z0-9_-]+$/.test(v)) throw new HttpError(400, 'Choose a payment method from the list.'); }
     if (key === 'paygate_checkout_domain') {
       v = cleanDomain(str(v, 200));
       if (v && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v)) throw new HttpError(400, 'The checkout domain must look like pay.yourdomain.com');
