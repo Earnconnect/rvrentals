@@ -15,6 +15,8 @@
   // "Site A-01 · STAYCAMPRV Resort", or a standalone site's own listing name.
   const siteLabel = i => i.campground_name ? `Site ${i.code} · ${i.campground_name}` : (i.name || `Site ${i.code}${i.location ? ' · ' + i.location : ''}`);
   const BOOKING_STATUSES = ['pending', 'confirmed', 'checked_in', 'completed', 'cancelled'];
+  // The kinds of account you can list for guests to pay to (the server keeps the same list).
+  const PAY_ACCOUNT_METHODS = ['Zelle', 'Cash App', 'Chime', 'Apple Pay', 'Venmo', 'PayPal', 'Bank transfer', 'Check', 'Cash', 'Other'];
   let SCHEMA = null, USER = null, counts = {};
 
   async function api(path, { method = 'GET', body, raw = false } = {}) {
@@ -227,7 +229,9 @@
         <div id="pdErr"></div>
         <div class="field" style="margin-bottom:.6rem"><label for="pd_details">How to pay</label>
           <textarea id="pd_details" maxlength="3000" style="min-height:120px" placeholder="e.g. Zelle to payments@yourbusiness.com (STAYCAMPRV LLC), or bank transfer to: Bank name, account name, routing and account number.">${esc(b.pay_details || '')}</textarea>
-          <button type="button" class="btn btn-ghost btn-sm" id="pdStd" style="margin-top:.4rem">Use my standard instructions</button></div>
+          <div class="small muted" style="margin:.5rem 0 .3rem">Give this guest one of your payment accounts:</div>
+          <div id="pdAccounts" style="display:flex;gap:.4rem;flex-wrap:wrap"><span class="small muted">Loading your accounts…</span></div>
+          <button type="button" class="btn btn-ghost btn-sm" id="pdStd" style="margin-top:.6rem">Use my standard instructions</button></div>
         <div class="row" style="margin-bottom:.6rem">
           <div class="field" style="margin:0"><label for="pd_amount">Amount to ask for ($)</label><input id="pd_amount" type="number" min="0" step="0.01" placeholder="${dueNow.toFixed(2)} (due now)" value="${b.pay_request_amount ? Number(b.pay_request_amount).toFixed(2) : ''}"></div>
           <div class="field" style="margin:0"><label for="pd_due">Pay by (optional)</label><input id="pd_due" type="date" value="${esc(b.pay_due_date || '')}"></div>
@@ -272,6 +276,22 @@
         try { const st = await api('/settings'); pd.details.value = (st.payment_instructions || '').trim(); if (!pd.details.value) toast('You have no standard instructions yet. Add them under Settings → Payments.', true); }
         catch (e) { toast(e.message, true); }
       };
+      // Your saved payment accounts, as buttons: tap one to give this guest that way to pay. Tapping another adds it.
+      api('/settings').then(st => {
+        const accounts = (st.pay_accounts || []).filter(a => a.handle), box = $('#pdAccounts', m.el);
+        if (!box) return;
+        if (!accounts.length) { box.innerHTML = '<span class="small muted">No payment accounts saved yet. Add Zelle, Cash App, Chime and others under Settings → Payments.</span>'; return; }
+        const line = a => `${a.method}: ${a.handle}${a.name ? ` (${a.name})` : ''}${a.note ? `. ${a.note}` : ''}`;
+        box.innerHTML = accounts.map((a, i) => `<button type="button" class="btn btn-ghost btn-sm" data-acc="${i}" title="${esc(line(a))}">${esc(a.method)}</button>`).join('');
+        box.onclick = e => {
+          const btn = e.target.closest('[data-acc]');
+          if (!btn) return;
+          const text = line(accounts[Number(btn.dataset.acc)]), now = pd.details.value.trim();
+          if (now.split('\n').some(l => l.trim() === text)) return toast('That account is already in the details.');
+          pd.details.value = now ? `${now}\n${text}` : text;
+          pd.details.focus();
+        };
+      }).catch(() => {});
       const submit = async (send, btn) => {
         if (send && !confirm(`Email these payment details to ${b.customer_email}?\n\nCheck the account details carefully first: the guest will pay to exactly what is written.`)) return;
         const label = btn.textContent;
@@ -831,6 +851,9 @@
         <p class="small muted" style="margin-top:-.25rem">You collect payment yourselves. Record each payment on the booking (Bookings → open a booking → Payments) and the guest gets a receipt.</p>
         <div class="form-grid">
           <div class="field full"><label>How guests pay (shown in booking emails and on the guest’s booking page)</label><textarea name="payment_instructions" style="min-height:110px" placeholder="e.g. Pay by Zelle to bookings@… or cash or card at pickup. The balance is due 7 days before arrival.">${esc(s.payment_instructions || '')}</textarea></div>
+          <div class="field full"><label>Your payment accounts</label>
+            <p class="small muted" style="margin:0 0 .5rem">Save the accounts you take payment on: Zelle, Cash App, Chime, Apple Pay, Venmo and so on. They are options for you to pick from, not a list guests see. On each booking you choose which one to give that guest, and only that one is sent to them.</p>
+            <div id="payAcc"></div></div>
           <div class="field"><label>Release unpaid website requests after (days)</label><input name="hold_days" type="number" min="0" max="30" value="${esc(s.hold_days ?? 3)}">
             <p class="small muted" style="margin:.35rem 0 0">Requests still <em>pending</em> with no payment are cancelled after this many days, freeing the dates. The guest is emailed a reminder the day before. Confirming a booking or recording any payment keeps it. 0 turns this off.</p></div>
         </div></div>
@@ -893,6 +916,11 @@
       <div class="field"><label>New password (10+ characters)</label><input type="password" name="next" required minlength="10" autocomplete="new-password"></div>
       <button class="btn btn-dark">Update password</button></form>`;
     const addonCols = [{ key: 'name', label: 'Name', width: '2fr' }, { key: 'price', label: 'Price', type: 'number', width: '110px' }, { key: 'per', type: 'select', options: [['stay', 'per stay'], ['night', 'per night']], width: '130px' }];
+    const getPayAcc = repeater($('#payAcc'), [
+      { key: 'method', type: 'select', options: PAY_ACCOUNT_METHODS.map(x => [x, x]), width: '150px' },
+      { key: 'handle', label: 'Where to send it: $cashtag, email, phone or account number', width: '2fr' },
+      { key: 'name', label: 'Name on the account' },
+      { key: 'note', label: 'Note (optional)' }], s.pay_accounts || []);
     const getRv = repeater($('#rvAdd'), addonCols, s.rv_addons || []);
     const getLot = repeater($('#lotAdd'), addonCols, s.lot_addons || []);
     const RG = window.RFRegions;
@@ -905,7 +933,7 @@
     $('#sForm').onsubmit = async ev => {
       ev.preventDefault();
       const d = formData(ev.target);
-      const body = { ...d, tax_rate: Number(d.tax_pct) / 100, amenities: d.amenities_text.split('\n').map(x => x.trim()).filter(Boolean), rv_addons: getRv(), lot_addons: getLot(), faq: getFaq(), locations: getLoc() };
+      const body = { ...d, tax_rate: Number(d.tax_pct) / 100, amenities: d.amenities_text.split('\n').map(x => x.trim()).filter(Boolean), rv_addons: getRv(), lot_addons: getLot(), faq: getFaq(), locations: getLoc(), pay_accounts: getPayAcc() };
       delete body.tax_pct; delete body.amenities_text;
       // The ticked payment buttons, sent only once the list has loaded so a list that didn't load never wipes them.
       // An unticked box isn't sent by the form at all, so say so explicitly.

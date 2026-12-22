@@ -229,7 +229,10 @@ function bookingRows(b, itemName) {
 }
 // The business's own payment instructions (Admin → Settings), shown while there is something left to pay.
 // A booking can carry payment details written for that guest; those replace the standard instructions.
-const payText = b => String(b.pay_details || getSettings().payment_instructions || '').trim();
+// The standard "how to pay" is the written instructions only. The business's payment accounts (Zelle, Cash App,
+// Chime and so on) are options staff pick from for each guest; none is shown to a guest until it is chosen for them.
+export const standardPayText = () => String(getSettings().payment_instructions || '').trim();
+const payText = b => String(b.pay_details || standardPayText()).trim();
 const howToPay = b => {
   const text = payText(b);
   return text && balanceOf(b) > 0 ? box(esc(text).replace(/\n/g, '<br>'), { tone: 'info', title: 'How to pay' }) : '';

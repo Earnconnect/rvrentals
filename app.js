@@ -262,7 +262,8 @@ function payNow(b) {
 async function publicBooking(b) {
   const item = await db.prepare(`SELECT * FROM ${TABLE[b.kind]} WHERE id = ?`).get(b.item_id);
   const { admin_notes, stripe_session, hold_warned_at, ...rest } = hydrate(b);
-  return { ...rest, pay_now: payNow(b), first_month_paid: firstMonthPaid(b), hold_until: holdUntil(b), item_name: item ? await itemLabel(b.kind, item) : 'Unknown', item: item ? hydrate(item) : null };
+  // How this guest should pay: details written for them, or the standard instructions and payment accounts.
+  return { ...rest, pay_text: String(b.pay_details || mail.standardPayText()).trim(), pay_now: payNow(b), first_month_paid: firstMonthPaid(b), hold_until: holdUntil(b), item_name: item ? await itemLabel(b.kind, item) : 'Unknown', item: item ? hydrate(item) : null };
 }
 
 // ---------- unpaid holds ----------
@@ -372,7 +373,7 @@ const api = express.Router();
 
 // Settings the website may see. The business no longer takes calls, so no phone number is ever published.
 function publicSettings() {
-  const { notify_email, reply_email, google_site_verification, phone, paygate_enabled, paygate_endpoint, paygate_wallet, paygate_checkout_domain, paygate_provider, paygate_methods, scout_user, scout_password, ai_api_url, ai_model, ai_api_key, ...pub } = getSettings();
+  const { notify_email, reply_email, google_site_verification, phone, pay_accounts, paygate_enabled, paygate_endpoint, paygate_wallet, paygate_checkout_domain, paygate_provider, paygate_methods, scout_user, scout_password, ai_api_url, ai_model, ai_api_key, ...pub } = getSettings();
   pub.locations = (pub.locations || []).map(({ phone, ...l }) => l);
   return { ...pub, payments_enabled: Boolean(onlinePayments()) };
 }
@@ -1013,7 +1014,9 @@ admin.patch('/bookings/:id', async (req, res) => {
 });
 
 // ---------- payments (collected by staff, recorded here) ----------
-const PAY_METHODS = ['Cash', 'Card (in person)', 'Zelle', 'Bank transfer', 'Check', 'Card (online)', 'Other'];
+const PAY_METHODS = ['Zelle', 'Cash App', 'Chime', 'Apple Pay', 'Venmo', 'PayPal', 'Bank transfer', 'Cash', 'Check', 'Card (in person)', 'Card (online)', 'Other'];
+// The kinds of account the business can list for guests to pay to (Settings → Payments).
+const ACCOUNT_METHODS = ['Zelle', 'Cash App', 'Chime', 'Apple Pay', 'Venmo', 'PayPal', 'Bank transfer', 'Check', 'Cash', 'Other'];
 const paymentsOf = id => db.prepare('SELECT * FROM payments WHERE booking_id = ? ORDER BY paid_on, id').all(id);
 // A booking's amount paid and payment status always follow its payment history (refunds are negative amounts).
 async function syncPayments(bookingId) {
@@ -1091,7 +1094,7 @@ admin.put('/bookings/:id/payment-details', async (req, res) => {
   if (amount !== null && !(amount > 0 && amount < 1e6)) throw new HttpError(400, 'Enter an amount greater than $0, or leave it empty to ask for what is due.');
   if (send) {
     if (b.status === 'cancelled') throw new HttpError(400, 'This booking is cancelled, so there is nothing to ask the guest to pay.');
-    if (!(details || String(getSettings().payment_instructions || '').trim())) throw new HttpError(400, 'Write how the guest should pay before sending.');
+    if (!(details || mail.standardPayText())) throw new HttpError(400, 'Write how the guest should pay before sending.');
     if (due && due < todayStr()) throw new HttpError(400, 'The “pay by” date is in the past.');
     if (!mail.mailEnabled()) throw new HttpError(400, 'Email is not set up. Add RESEND_API_KEY to the .env file.');
   }
@@ -1219,7 +1222,7 @@ async function bookingStatusFacts(b, unit) {
     b.status === 'cancelled' && b.amount_paid > 0 ? `The business still holds ${usd(b.amount_paid)} that this client paid. Whether and how much is refunded follows the cancellation policy and is decided by staff. Do not state a refund amount or date, and do not describe the money as covering a stay, unless the staff member says so.` : '',
     b.status !== 'cancelled' ? (b.lease_sent_at ? `The ${agreement} was emailed to the client on ${String(b.lease_sent_at).slice(0, 10)}. It is for their records; they do not need to sign or return it.`
       : `The ${agreement} has not been sent yet. It is emailed automatically once the booking is confirmed and paid (in full, or the first month of a monthly stay).`) : '',
-    balance > 0 && String(b.pay_details || s.payment_instructions || '').trim() ? `How this client pays${b.pay_details ? ' (details written for them)' : ''}: ${String(b.pay_details || s.payment_instructions).trim()}` : '',
+    balance > 0 && String(b.pay_details || mail.standardPayText()).trim() ? `How this client pays${b.pay_details ? ' (details written for them)' : ''}: ${String(b.pay_details || mail.standardPayText()).trim()}` : '',
     b.pay_sent_at ? `Payment details were emailed to the client on ${String(b.pay_sent_at).slice(0, 10)}${b.pay_request_amount ? `, asking for ${usd(b.pay_request_amount)}` : ''}${b.pay_due_date ? ` by ${b.pay_due_date}` : ''}.` : '',
     b.notes ? `The client’s own note on the booking: “${str(b.notes, 400)}”` : '',
     `What happens next: ${next}`
@@ -1526,6 +1529,10 @@ admin.put('/settings', async (req, res) => {
     if (key === 'scout_user') { v = str(v, 100); if (!v) await setSetting('scout_password', ''); }
     if (key === 'scout_password') { v = str(v, 200); if (!v || ('scout_user' in body && !str(body.scout_user))) continue; }
     // PayGate.to online payments.
+    if (key === 'pay_accounts') {
+      if (!Array.isArray(v)) throw new HttpError(400, 'Invalid payment accounts.');
+      v = v.filter(a => a && str(a.handle)).slice(0, 12).map(a => ({ method: ACCOUNT_METHODS.includes(a.method) ? a.method : 'Other', handle: str(a.handle, 160), name: str(a.name, 100), note: str(a.note, 200) }));
+    }
     if (key === 'paygate_enabled') v = v === true || v === 'true' || v === 'on';
     if (key === 'paygate_endpoint') { v = str(v, 300).replace(/\/+$/, ''); if (v && !/^https:\/\/[^\s/]+\.[^\s/]+$/i.test(v)) throw new HttpError(400, 'The PayGate address must look like https://api-….paygate.to'); }
     if (key === 'paygate_wallet') { v = str(v, 60); if (v && !WALLET_RE.test(v)) throw new HttpError(400, 'The wallet address must be a Polygon address: 0x followed by 40 letters and numbers.'); }
