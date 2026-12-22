@@ -255,6 +255,8 @@
         ${b.status === 'pending' ? '<button class="btn btn-ghost btn-sm" data-quick="confirmed">Confirm</button>' : ''}
         ${['pending', 'confirmed'].includes(b.status) ? '<button class="btn btn-ghost btn-sm" data-quick="checked_in">Check in</button>' : ''}
         ${b.status === 'checked_in' ? '<button class="btn btn-ghost btn-sm" data-quick="completed">Check out</button>' : ''}
+        ${['cancelled', 'completed'].includes(b.status) ? '' : '<button class="btn btn-danger btn-sm" data-cancel-booking>Cancel booking</button>'}
+        <button class="btn btn-danger btn-sm" data-delete-booking>Delete</button>
         <button class="btn btn-ghost btn-sm" data-resend>✉ Resend ${b.status === 'cancelled' ? 'cancellation' : 'confirmation'}</button>
         <button class="btn btn-ghost btn-sm" data-compose>✎ Write an email</button>
       </div><button class="btn btn-ghost" data-close>Close</button><button class="btn btn-primary" id="bkSave">Save</button>`);
@@ -268,6 +270,22 @@
     };
     $('#bkSave', m.el).onclick = save;
     $$('[data-quick]', m.el).forEach(btn => btn.onclick = () => { f.status.value = btn.dataset.quick; save(); });
+    // Cancel keeps the booking on record and frees its dates; the guest is emailed if the box below is ticked.
+    const cancelBtn = $('[data-cancel-booking]', m.el);
+    if (cancelBtn) cancelBtn.onclick = () => {
+      const tell = f.notify.checked;
+      if (!confirm(`Cancel booking ${b.code} for ${b.customer_name}?\n\nThe dates become available again and the booking stays on record as cancelled.\n${tell ? `${b.customer_email} will be emailed that it is cancelled.` : 'The guest will NOT be emailed (the email box is unticked).'}${b.amount_paid > 0 ? `\n\nThey have paid ${money2(b.amount_paid)}. Cancelling does not refund it; record any refund under Payments.` : ''}`)) return;
+      f.status.value = 'cancelled'; save();
+    };
+    // Delete removes the booking and its payment history completely. For test bookings and mistakes.
+    $('[data-delete-booking]', m.el).onclick = async e => {
+      const live = !['cancelled', 'completed'].includes(b.status);
+      if (!confirm(`Delete booking ${b.code} for ${b.customer_name} permanently?\n\nThis removes the booking${b.amount_paid > 0 ? ` and its ${money2(b.amount_paid)} of recorded payments` : ''} completely and cannot be undone. The guest is not emailed${live ? ', and their dates become available again' : ''}.\n\nTo keep a record instead, use Cancel booking.`)) return;
+      if (b.amount_paid > 0 && !confirm(`This booking has ${money2(b.amount_paid)} of recorded payments. Deleting it removes them from your revenue figures too.\n\nDelete anyway?`)) return;
+      const btn = e.currentTarget; btn.disabled = true;
+      try { await api('/bookings/' + b.id, { method: 'DELETE' }); m.close(); toast(`Booking ${b.code} deleted`); refreshCounts(); after?.(); }
+      catch (er) { toast(er.message, true); btn.disabled = false; }
+    };
     paymentsPanel($('#payBox', m.el), b, updated => { m.close(); after?.(); bookingModal(updated, after); });
     // Payment details for this guest: save them, or save and email them.
     if ($('#payDetails', m.el)) {

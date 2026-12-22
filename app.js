@@ -987,6 +987,17 @@ admin.post('/quote', async (req, res) => {
   const { kind, item_id, start, end, addons } = req.body || {};
   res.json(await computeQuote(kind, await getItem(kind, item_id), start, end, addons, { ignoreMin: true }));
 });
+// Removes a booking for good, with its payment history. Meant for test bookings and mistakes; a real booking that
+// falls through should be cancelled instead, which keeps the record. The guest is not emailed.
+admin.delete('/bookings/:id', async (req, res) => {
+  const b = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(req.params.id));
+  if (!b) throw new HttpError(404, 'Booking not found.');
+  await db.prepare('DELETE FROM payments WHERE booking_id = ?').run(b.id);
+  await db.prepare('DELETE FROM paygate_payments WHERE booking_id = ?').run(b.id);
+  await db.prepare('DELETE FROM bookings WHERE id = ?').run(b.id);
+  console.log(`Booking ${b.code} (${b.customer_email}, ${b.start_date} to ${b.end_date}, paid ${b.amount_paid}) deleted by ${req.user.email}.`);
+  res.json({ ok: true, code: b.code });
+});
 admin.patch('/bookings/:id', async (req, res) => {
   const b = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(req.params.id));
   if (!b) throw new HttpError(404, 'Booking not found.');
