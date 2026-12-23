@@ -466,7 +466,7 @@
           <div>${addons.map(a => `<div class="addon"><label><input type="checkbox" value="${esc(a.id)}" ${st.addons.has(a.id) ? 'checked' : ''}> ${esc(a.name)}</label><span class="small muted">${money(a.price)}${a.per === 'night' ? '/night' : ''}</span></div>`).join('')}</div>` : ''}
         <div class="quote" id="quoteBox"></div>
         <button class="btn btn-primary btn-block" id="continueBtn" style="margin-top:1rem" disabled>Continue to book</button>
-        <p class="small muted center" style="margin:.6rem 0 0">${S.payments_enabled ? 'You won’t be charged until you check out securely.' : 'No payment online. We’ll send payment details when we confirm.'}</p>
+        <p class="small muted center" style="margin:.6rem 0 0">${S.payments_enabled ? 'You won’t be charged until you check out securely.' : 'No payment online. Once we confirm, we’ll email you about payment.'}</p>
         ${assurance()}`;
       if (item.status !== 'active') {
         el.innerHTML = `<div class="alert alert-warn">This ${isRv ? 'RV is in for service' : 'site is closed for maintenance'} and can’t be booked right now.</div><a class="btn btn-dark btn-block" href="/${isRv ? 'rentals' : 'sites'}">See other options</a>`;
@@ -1156,7 +1156,7 @@
           <p class="muted">${b.status === 'cancelled' ? 'There is nothing to pay on a cancelled booking.' : b.payment_status === 'paid' ? 'This booking is paid in full. Thank you!' : 'You’re up to date. We’ll let you know when the next payment is due.'}</p>
           <a class="btn btn-primary" href="${bookingUrl}">View your booking</a></div>`
       : !opts.provider ? `<div class="panel"><h2 style="margin-top:0">How to pay ${money2(opts.amount)}</h2>
-          <p style="white-space:pre-line">${esc((b.pay_text || S.payment_instructions || 'We collect payment directly. Our team will contact you with how to pay.').trim())}</p>
+          <p style="white-space:pre-line">${esc((b.pay_text || S.payment_instructions || 'We arrange payment by email. Reply to our payment email and we’ll sort it out with you.').trim())}</p>
           <p class="small muted">Questions about payment? Email <a href="mailto:${esc(S.email)}">${esc(S.email)}</a>.</p>
           <a class="btn btn-primary" href="${bookingUrl}">View your booking</a></div>`
       : opts.provider !== 'paygate' ? `<div class="panel"><h2 style="margin-top:0">Pay ${money2(opts.amount)}</h2><p class="muted">Continue to our secure payment page to finish.</p>
@@ -1218,23 +1218,15 @@
     const canCancel = ['pending', 'confirmed'].includes(b.status) && b.start_date > todayStr();
     const balance = Math.max(0, b.total - b.amount_paid);
     const payNow = b.pay_now ?? balance, monthly = b.due_now > 0 && payNow < balance - 0.005;
-    // The ways to pay the guest can choose from (names only; the details are emailed by staff).
-    const payChoices = S.pay_options || [];
-    // Until they choose, the question sits near the top as a step of its own. After that it lives under "How to pay".
-    // It is only asked once staff have confirmed the booking: availability first, payment second.
-    const confirmedStay = ['confirmed', 'checked_in'].includes(b.status);
-    const askPay = payChoices.length > 0 && !S.payments_enabled && !b.pay_preference && !b.pay_details && balance > 0 && confirmedStay;
-    // While a request is pending there is nothing to pay yet, so the payment section waits too.
-    const payWaits = payChoices.length > 0 && b.status === 'pending' && !b.pay_details;
-    // Once the guest has been told how to pay, they can tell us when they've sent it.
-    const canClaim = confirmedStay && balance > 0 && !S.payments_enabled && (b.pay_details || (!payChoices.length && (b.pay_text || '').trim()));
+    // Payment is arranged by email once staff have confirmed the booking: availability first, payment second.
+    const payStage = ['confirmed', 'checked_in'].includes(b.status);
     // Where the booking is on its way from request to arrival.
     const paidUp = b.payment_status === 'paid' || b.first_month_paid;
     const steps = b.status === 'cancelled' ? [] : [
       { label: 'Requested', done: true },
       { label: 'Confirmed', done: ['confirmed', 'checked_in', 'completed'].includes(b.status), now: 'We’re checking availability' },
       { label: 'Payment', done: paidUp,
-        now: S.payments_enabled ? `Pay ${money2(payNow)}` : askPay ? 'Choose how to pay' : b.paid_claimed_at ? 'We’re checking for your payment' : b.pay_details ? `Pay ${money2(payNow)}` : b.pay_preference ? 'We’re sending your details' : `${money2(payNow)} due` },
+        now: S.payments_enabled ? `Pay ${money2(payNow)}` : b.pay_sent_at ? 'Reply to our payment email' : `${money2(payNow)} due` },
       { label: isRv ? 'Agreement' : 'Lease', done: Boolean(b.lease_sent_at), now: 'On its way by email' },
       { label: isRv ? 'Pickup' : 'Move-in', done: ['checked_in', 'completed'].includes(b.status), now: fmtDate(b.start_date, { month: 'short', day: 'numeric' }) }
     ];
@@ -1243,10 +1235,9 @@
         <span class="dot">${s.done ? '✓' : i + 1}</span><strong>${esc(s.label)}</strong>${i === current ? `<small>${esc(s.now)}</small>` : ''}</li>`).join('')}</ol>` : '';
     const next = {
       pending: S.payments_enabled && b.payment_status !== 'paid' ? 'Your dates are held. Complete payment to confirm, or our team will contact you within a few hours.'
-        : payWaits ? 'Your request is in! We’re checking availability for your dates and will confirm by email within a few business hours. Once it’s confirmed, we’ll ask how you’d like to pay. There’s nothing to pay yet.'
-        : `Your request is in! Our team will review it and confirm by email within a few business hours.${b.hold_until ? ` Your dates are held until ${fmtDate(b.hold_until)}: please pay or reply to our email by then to keep them.` : ''}`,
+        : 'Your request is in! We’re checking availability for your dates and will confirm by email within a few business hours. There’s nothing to pay yet: once it’s confirmed, we’ll email you about payment.',
       // Confirmed but not yet paid: say what is left to do, not "all set".
-      confirmed: !paidUp && balance > 0 && !S.payments_enabled ? `Your booking is confirmed. One thing left: ${askPay ? 'choose how you’d like to pay, just below.' : b.paid_claimed_at ? 'we’re checking for your payment and will email your receipt.' : b.pay_details ? `send your payment of ${money2(payNow)} using the details under “How to pay”.` : b.pay_preference ? `your payment. We’re emailing you the ${b.pay_preference} details.` : 'your payment. We’ll email you the details.'}`
+      confirmed: !paidUp && balance > 0 && !S.payments_enabled ? `Your booking is confirmed. One thing left: your payment of ${money2(payNow)}. ${b.pay_sent_at ? 'We’ve emailed you about it: just reply to that email and we’ll arrange it with you.' : 'We’ll email you about it shortly.'}`
         : `You’re all set. ${isRv ? `Pickup is at ${S.rv_pickup_time} on ${fmtDate(b.start_date)}${b.arrive_at ? ` ${b.arrive_office ? 'at' : 'in'} ${b.arrive_at}` : ''}.${b.arrive_at && !b.arrive_exact ? ' We’ll send you the exact pickup address before your trip.' : ''} Bring your driver’s license, proof of insurance, and the security deposit.` : `Check-in begins at ${S.check_in_time}.${b.arrive_at ? ` Your site is ${b.arrive_exact ? 'at' : 'in'} ${b.arrive_at}.` : ''} We’ll send you arrival details before your stay.`}`,
       checked_in: 'Enjoy your stay! Message us anytime if you need anything.',
       completed: 'Thanks for traveling with STAYCAMPRV. We hope to see you again soon!',
@@ -1261,12 +1252,6 @@
       ${tracker}
       ${payNote}
       <div class="alert ${b.status === 'cancelled' ? 'alert-warn' : 'alert-ok'}">${esc(next)}</div>
-      ${askPay ? `<div class="panel pay-ask no-print" id="pay">
-        <span class="eyebrow">Next step</span>
-        <h3 style="margin:.1rem 0 .3rem">How would you like to pay?</h3>
-        <p class="muted" style="margin:0 0 .8rem">Your booking is confirmed. <strong>${money2(payNow)}</strong> is due now${monthly && !b.first_month_paid ? ' for your first month' : ''}. Pick one and we’ll email you the details for it.</p>
-        <div class="pay-choices">${payChoices.map(o => `<button type="button" class="btn btn-ghost" data-pay-choice="${esc(o)}">${esc(o)}</button>`).join('')}</div>
-      </div>` : ''}
       ${['confirmed', 'checked_in', 'completed'].includes(b.status) && (b.payment_status === 'paid' || (b.first_month_paid && b.status !== 'completed')) ? `<p class="no-print" style="margin:0 0 1.25rem"><a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="/api/bookings/${encodeURIComponent(b.code)}/lease.pdf?email=${encodeURIComponent(b.customer_email)}">Download your ${isRv ? 'rental agreement' : 'lease agreement'} (PDF)</a></p>` : ''}
       <div class="panel" style="margin-bottom:1.25rem">
         <div style="display:grid;grid-template-columns:160px 1fr;gap:1.25rem;align-items:center">
@@ -1297,20 +1282,12 @@
           ${b.deposit ? `<div class="quote-line small muted"><span>Refundable deposit at pickup</span><span>${money2(b.deposit)}</span></div>` : ''}
         </div>
       </div>
-      ${!S.payments_enabled && balance > 0 && b.status !== 'cancelled' && !payWaits && ((b.pay_text || S.payment_instructions || '').trim() || payChoices.length) ? `<div class="panel pay-info" ${askPay ? '' : 'id="pay"'}>
-        <h3>How to pay</h3>
-        ${payChoices.length && !b.pay_details && b.pay_preference ? `<div class="pay-choose no-print">
-          <p style="margin:0 0 .6rem"><strong>${b.pay_preference ? `You chose to pay by ${esc(b.pay_preference)}.` : 'How would you like to pay?'}</strong> ${b.pay_preference ? 'We’ll email you the details for it. You can change your choice here.' : 'Pick one and we’ll email you the details for it.'}</p>
-          <div class="pay-choices">${payChoices.map(o => `<button type="button" class="btn btn-sm ${o === b.pay_preference ? 'btn-dark' : 'btn-ghost'}" data-pay-choice="${esc(o)}">${esc(o)}</button>`).join('')}</div>
-        </div>` : ''}
-        ${b.pay_details && (b.pay_request_amount || b.pay_due_date) ? `<p style="margin:0 0 .6rem"><strong>${b.pay_request_amount ? `Please pay ${money2(b.pay_request_amount)}` : 'Please pay'}${b.pay_due_date ? ` by ${fmtDate(b.pay_due_date)}` : ''}.</strong></p>` : ''}
-        <p style="margin:0;white-space:pre-line">${esc((b.pay_text || S.payment_instructions).trim())}</p>
-        ${b.pay_details || b.pay_text !== (S.payment_instructions || '').trim() ? `<p class="small muted" style="margin:.6rem 0 0">Include your confirmation code <strong>${esc(b.code)}</strong> with your payment.</p>` : ''}
-        <p class="small muted" style="margin:.75rem 0 0">${monthly ? `${b.first_month_paid ? 'Next monthly payment' : 'Due now (first month)'}: <strong>${money2(payNow)}</strong>. The rest (${money2(balance - payNow)}) is paid month by month` : `Balance due: <strong>${money2(balance)}</strong>`}. Questions about payment? Email <a href="mailto:${esc(S.email)}">${esc(S.email)}</a>.</p>
-        ${canClaim ? `<div class="paid-claim no-print">${b.paid_claimed_at
-          ? `<p style="margin:0"><strong>Thanks, we’re checking for your payment.</strong> You told us on ${fmtDate(String(b.paid_claimed_at).slice(0, 10))} that you sent it. We’ll email your receipt as soon as it arrives. If it’s been more than a day, reply to any of our emails.</p>`
-          : `<p style="margin:0 0 .6rem"><strong>Sent your payment?</strong> Let us know so we can look for it and send your receipt.</p>
-            <div class="paid-claim-row"><input id="paidNote" maxlength="300" placeholder="Optional: name on the account you paid from, or a reference"><button type="button" class="btn btn-primary btn-sm" id="paidBtn">I’ve sent the payment</button></div>`}</div>` : ''}</div>` : ''}
+      ${!S.payments_enabled && balance > 0 && payStage ? `<div class="panel pay-info" id="pay">
+        <h3>Payment</h3>
+        ${b.pay_sent_at && (b.pay_request_amount || b.pay_due_date) ? `<p style="margin:0 0 .6rem"><strong>${b.pay_request_amount ? `Please pay ${money2(b.pay_request_amount)}` : 'Please pay'}${b.pay_due_date ? ` by ${fmtDate(b.pay_due_date)}` : ''}.</strong></p>` : ''}
+        <p style="margin:0">${b.pay_sent_at ? 'We’ve emailed you about your payment. <strong>Reply to that email</strong> and we’ll arrange it with you directly.' : 'We arrange payment with you by email. We’ll email you about it shortly, and you can simply reply to that email.'}</p>
+        ${(b.pay_text || '').trim() ? `<p style="margin:.6rem 0 0;white-space:pre-line">${esc(b.pay_text.trim())}</p>` : ''}
+        <p class="small muted" style="margin:.75rem 0 0">${monthly ? `${b.first_month_paid ? 'Next monthly payment' : 'Due now (first month)'}: <strong>${money2(payNow)}</strong>. The rest (${money2(balance - payNow)}) is paid month by month` : `Balance due: <strong>${money2(balance)}</strong>`}. Can’t find our email? Write to <a href="mailto:${esc(S.email)}?subject=${encodeURIComponent('Payment for booking ' + b.code)}">${esc(S.email)}</a>.</p></div>` : ''}
       ${b.can_review ? `<div class="panel review-panel no-print" id="review">
         <h3 style="margin-top:0">How was your ${isRv ? 'trip' : 'stay'}?</h3>
         <p class="muted small">Share a few words about ${esc(b.item_name)}. Reviews are checked by our team before they appear on the website.</p>
@@ -1350,26 +1327,6 @@
       try { const r = await api(`/bookings/${b.code}/pay`, { method: 'POST', body: { email } }); location.href = r.checkout_url; }
       catch (e) { toast(e.message, true); pay.disabled = false; }
     };
-    // "I've sent the payment": tells staff to look for it. It doesn't mark anything as paid.
-    const paidBtn = $('#paidBtn');
-    if (paidBtn) paidBtn.onclick = async () => {
-      paidBtn.disabled = true;
-      try {
-        await api(`/bookings/${b.code}/paid-notice`, { method: 'POST', body: { email, note: $('#paidNote')?.value || '' } });
-        toast('Thanks. We’ll check and email your receipt.');
-        render();
-      } catch (e) { toast(e.message, true); paidBtn.disabled = false; }
-    };
-    // The guest picks how they'd like to pay; staff are told and send the details for it.
-    $$('[data-pay-choice]').forEach(btn => btn.onclick = async () => {
-      const all = $$('[data-pay-choice]');
-      all.forEach(x => { x.disabled = true; });
-      try {
-        await api(`/bookings/${b.code}/pay-preference`, { method: 'POST', body: { email, method: btn.dataset.payChoice } });
-        toast(`Thanks. We’ll email you the ${btn.dataset.payChoice} details.`);
-        render();
-      } catch (e) { toast(e.message, true); all.forEach(x => { x.disabled = false; }); }
-    });
     const cancel = $('#cancelBtn');
     if (cancel) cancel.onclick = async () => {
       if (!confirm(`Cancel booking ${b.code}?\n\n${S.cancellation_policy}`)) return;

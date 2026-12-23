@@ -16,7 +16,6 @@
   const siteLabel = i => i.campground_name ? `Site ${i.code} · ${i.campground_name}` : (i.name || `Site ${i.code}${i.location ? ' · ' + i.location : ''}`);
   const BOOKING_STATUSES = ['pending', 'confirmed', 'checked_in', 'completed', 'cancelled'];
   // The kinds of account you can list for guests to pay to (the server keeps the same list).
-  const PAY_ACCOUNT_METHODS = ['Zelle', 'Cash App', 'Chime', 'Apple Pay', 'Venmo', 'PayPal', 'Bank transfer', 'Check', 'Cash', 'Other'];
   let SCHEMA = null, USER = null, counts = {};
 
   async function api(path, { method = 'GET', body, raw = false } = {}) {
@@ -180,7 +179,7 @@
       $('#bt').innerHTML = rows.length ? `<table class="tbl"><thead><tr><th>Code</th><th>Guest</th><th>RV / Site</th><th>Dates</th><th>Nights</th><th>Total</th><th>Paid</th><th>Status</th><th>Payment</th></tr></thead><tbody>
         ${rows.map(b => `<tr class="clickable" data-id="${b.id}"><td><strong>${esc(b.code)}</strong></td><td>${esc(b.customer_name)}<br><span class="small muted">${esc(b.customer_email)}</span></td>
           <td>${esc(b.item_name)}<br><span class="small muted">${b.kind === 'rv' ? 'RV rental' : 'RV site'}</span></td><td style="white-space:nowrap">${fmtDate(b.start_date)} →<br>${fmtDate(b.end_date)}</td><td>${b.nights}</td>
-          <td>${money2(b.total)}</td><td>${money2(b.amount_paid)}</td><td>${pill(b.status)}</td><td>${pill(b.payment_status)}${b.paid_claimed_at && b.payment_status !== 'paid' && b.status !== 'cancelled' ? '<br><span class="small" style="color:var(--sun-deep);font-weight:700">says paid</span>' : ''}</td></tr>`).join('')}
+          <td>${money2(b.total)}</td><td>${money2(b.amount_paid)}</td><td>${pill(b.status)}</td><td>${pill(b.payment_status)}</td></tr>`).join('')}
         </tbody></table>` : '<div class="empty" style="border:0">No bookings match these filters.</div>';
       $$('#bt tr[data-id]').forEach(tr => tr.onclick = () => bookingModal(list.find(b => b.id === Number(tr.dataset.id)), bookings));
     };
@@ -222,28 +221,20 @@
           <p style="margin:.6rem 0 0">${pill(b.payment_status)}</p>
         </div>
       </div>
-      ${b.paid_claimed_at && b.payment_status !== 'paid' && b.status !== 'cancelled' ? `<div class="alert alert-warn" style="margin:1rem 0 0"><strong>${esc(b.customer_name.split(' ')[0])} says they’ve sent the payment</strong> (${fmtDate(b.paid_claimed_at)}).${b.paid_claim_note ? ` Their note: “${esc(b.paid_claim_note)}”.` : ''} Check your account, then record it below. Recording it sends their receipt.</div>` : ''}
       <div class="pay-box" id="payBox"><div class="small muted">Loading payments…</div></div>
-      ${b.status === 'cancelled' ? '' : `<div class="pay-box" id="payDetails" style="margin-top:.85rem">
-        <strong>Payment details for this guest</strong>
-        <p class="small muted" style="margin:.2rem 0 .7rem">How ${esc(b.customer_name.split(' ')[0])} should pay you. It shows on their booking page and in their emails, and you can email it to them. Leave it empty to use your standard instructions.</p>
-        <div class="alert ${b.pay_preference ? 'alert-ok' : 'alert-warn'}" style="margin:0 0 .7rem;display:flex;gap:.6rem;align-items:center;flex-wrap:wrap">
-          <span style="flex:1;min-width:200px">${b.pay_preference ? `This guest wants to pay by <strong>${esc(b.pay_preference)}</strong>.` : `This guest hasn’t said how they’d like to pay.${b.pay_asked_at ? ` You asked on ${fmtDate(b.pay_asked_at)}.` : ''}`}</span>
-          ${b.payment_status === 'paid' ? '' : `<button type="button" class="btn btn-ghost btn-sm" id="pdAsk">${b.pay_asked_at || b.pay_preference ? 'Ask again' : '✉ Ask how they’d like to pay'}</button>`}
-        </div>
+      ${b.status === 'cancelled' || b.payment_status === 'paid' ? '' : `<div class="pay-box" id="payDetails" style="margin-top:.85rem">
+        <strong>Request payment</strong>
+        <p class="small muted" style="margin:.2rem 0 .7rem">Emails ${esc(b.customer_name.split(' ')[0])} asking for the payment. They reply to that email, and you arrange the payment with them from your inbox. When the money arrives, record it above.</p>
         <div id="pdErr"></div>
-        <div class="field" style="margin-bottom:.6rem"><label for="pd_details">How to pay</label>
-          <textarea id="pd_details" maxlength="3000" style="min-height:120px" placeholder="e.g. Zelle to payments@yourbusiness.com (STAYCAMPRV LLC), or bank transfer to: Bank name, account name, routing and account number.">${esc(b.pay_details || '')}</textarea>
-          <div class="small muted" style="margin:.5rem 0 .3rem">Give this guest one of your payment accounts:</div>
-          <div id="pdAccounts" style="display:flex;gap:.4rem;flex-wrap:wrap"><span class="small muted">Loading your accounts…</span></div>
-          <button type="button" class="btn btn-ghost btn-sm" id="pdStd" style="margin-top:.6rem">Use my standard instructions</button></div>
         <div class="row" style="margin-bottom:.6rem">
           <div class="field" style="margin:0"><label for="pd_amount">Amount to ask for ($)</label><input id="pd_amount" type="number" min="0" step="0.01" placeholder="${dueNow.toFixed(2)} (due now)" value="${b.pay_request_amount ? Number(b.pay_request_amount).toFixed(2) : ''}"></div>
           <div class="field" style="margin:0"><label for="pd_due">Pay by (optional)</label><input id="pd_due" type="date" value="${esc(b.pay_due_date || '')}"></div>
         </div>
+        <div class="field" style="margin-bottom:.6rem"><label for="pd_details">Note to the guest (optional)</label>
+          <textarea id="pd_details" maxlength="3000" style="min-height:70px" placeholder="Anything you want to add to the email. Leave empty to send the standard request.">${esc(b.pay_details || '')}</textarea></div>
         <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
-          <button type="button" class="btn btn-ghost btn-sm" id="pdSave">Save details</button>
-          <button type="button" class="btn btn-dark btn-sm" id="pdSend">✉ Email payment details to guest</button>
+          <button type="button" class="btn btn-dark btn-sm" id="pdSend">✉ Email payment request</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="pdSave">Save without sending</button>
           <span class="small muted">${b.pay_sent_at ? `Last emailed ${fmtDate(b.pay_sent_at)}.` : 'Not emailed yet.'}</span>
         </div></div>`}
       ${b.status === 'cancelled' ? '' : `<p class="small muted" style="margin:.85rem 0 0"><strong>${b.kind === 'rv' ? 'Rental agreement' : 'Lease agreement'}:</strong>
@@ -292,47 +283,18 @@
       catch (er) { toast(er.message, true); btn.disabled = false; }
     };
     paymentsPanel($('#payBox', m.el), b, updated => { m.close(); after?.(); bookingModal(updated, after); });
-    // Payment details for this guest: save them, or save and email them.
+    // The payment request for this guest: save it, or save and email it.
     if ($('#payDetails', m.el)) {
       const pd = { details: $('#pd_details', m.el), amount: $('#pd_amount', m.el), due: $('#pd_due', m.el), err: $('#pdErr', m.el) };
-      $('#pdStd', m.el).onclick = async () => {
-        try { const st = await api('/settings'); pd.details.value = (st.payment_instructions || '').trim(); if (!pd.details.value) toast('You have no standard instructions yet. Add them under Settings → Payments.', true); }
-        catch (e) { toast(e.message, true); }
-      };
-      // Your saved payment accounts, as buttons: tap one to give this guest that way to pay. Tapping another adds it.
-      api('/settings').then(st => {
-        const accounts = (st.pay_accounts || []).filter(a => a.handle), box = $('#pdAccounts', m.el);
-        if (!box) return;
-        if (!accounts.length) { box.innerHTML = '<span class="small muted">No payment accounts saved yet. Add Zelle, Cash App, Chime and others under Settings → Payments.</span>'; return; }
-        const line = a => `${a.method}: ${a.handle}${a.name ? ` (${a.name})` : ''}${a.note ? `. ${a.note}` : ''}`;
-        // The account matching what the guest asked for stands out.
-        box.innerHTML = accounts.map((a, i) => `<button type="button" class="btn ${a.method === b.pay_preference ? 'btn-dark' : 'btn-ghost'} btn-sm" data-acc="${i}" title="${esc(line(a))}">${esc(a.method)}${a.method === b.pay_preference ? ' · their choice' : ''}</button>`).join('');
-        box.onclick = e => {
-          const btn = e.target.closest('[data-acc]');
-          if (!btn) return;
-          const text = line(accounts[Number(btn.dataset.acc)]), now = pd.details.value.trim();
-          if (now.split('\n').some(l => l.trim() === text)) return toast('That account is already in the details.');
-          pd.details.value = now ? `${now}\n${text}` : text;
-          pd.details.focus();
-        };
-      }).catch(() => {});
       const submit = async (send, btn) => {
-        if (send && !confirm(`Email these payment details to ${b.customer_email}?\n\nCheck the account details carefully first: the guest will pay to exactly what is written.`)) return;
+        if (send && !confirm(`Email a payment request to ${b.customer_email}?\n\nIt asks them to reply to the email so you can arrange the payment together.`)) return;
         const label = btn.textContent;
         btn.disabled = true; btn.textContent = send ? 'Sending…' : 'Saving…'; pd.err.innerHTML = '';
         try {
           const r = await api(`/bookings/${b.id}/payment-details`, { method: 'PUT', body: { details: pd.details.value, amount: pd.amount.value, due_date: pd.due.value, send } });
-          toast(r.sent ? `Payment details emailed to ${r.to}` : 'Payment details saved');
+          toast(r.sent ? `Payment request emailed to ${r.to}` : 'Saved');
           m.close(); after?.(); bookingModal(r.booking, after);
         } catch (e) { pd.err.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; btn.disabled = false; btn.textContent = label; }
-      };
-      // Email the guest asking which way they'd like to pay; they choose on their booking page.
-      const ask = $('#pdAsk', m.el);
-      if (ask) ask.onclick = async () => {
-        if (!confirm(`Email ${b.customer_email} asking how they’d like to pay?\n\nThey’ll see the names of your payment options (not the account details) and pick one.`)) return;
-        ask.disabled = true; pd.err.innerHTML = '';
-        try { const r = await api(`/bookings/${b.id}/ask-payment`, { method: 'POST', body: {} }); toast(`Asked ${r.to} how they’d like to pay`); m.close(); after?.(); bookingModal(r.booking, after); }
-        catch (e) { pd.err.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; ask.disabled = false; }
       };
       $('#pdSave', m.el).onclick = e => submit(false, e.currentTarget);
       $('#pdSend', m.el).onclick = e => submit(true, e.currentTarget);
@@ -880,12 +842,9 @@
         ${text('rv_pickup_time', 'RV pickup time')}${text('rv_return_time', 'RV return time')}
       </div></div>
       <div class="panel"><h3>Payments</h3>
-        <p class="small muted" style="margin-top:-.25rem">You collect payment yourselves. Record each payment on the booking (Bookings → open a booking → Payments) and the guest gets a receipt.</p>
+        <p class="small muted" style="margin-top:-.25rem">You collect payment yourselves, by email. On a confirmed booking, press <strong>Email payment request</strong>: the guest gets an email asking for the amount, replies to it, and you arrange the payment with them from your inbox. When the money arrives, record it on the booking (Bookings → open a booking → Payments) and the guest gets a receipt.</p>
         <div class="form-grid">
-          <div class="field full"><label>How guests pay (shown in booking emails and on the guest’s booking page)</label><textarea name="payment_instructions" style="min-height:110px" placeholder="e.g. Pay by Zelle to bookings@… or cash or card at pickup. The balance is due 7 days before arrival.">${esc(s.payment_instructions || '')}</textarea></div>
-          <div class="field full"><label>Your payment accounts</label>
-            <p class="small muted" style="margin:0 0 .5rem">Save the accounts you take payment on: Zelle, Cash App, Chime, Apple Pay, Venmo and so on. They are options for you to pick from, not a list guests see. On each booking you choose which one to give that guest, and only that one is sent to them.</p>
-            <div id="payAcc"></div></div>
+          <div class="field full"><label>Standard payment note (optional; added to booking emails and the guest’s booking page)</label><textarea name="payment_instructions" style="min-height:90px" placeholder="e.g. The first month is due before move-in. Reply to our payment email and we’ll arrange it with you.">${esc(s.payment_instructions || '')}</textarea></div>
           <div class="field"><label>Release unpaid website requests after (days)</label><input name="hold_days" type="number" min="0" max="30" value="${esc(s.hold_days ?? 3)}">
             <p class="small muted" style="margin:.35rem 0 0">Requests still <em>pending</em> with no payment are cancelled after this many days, freeing the dates. The guest is emailed a reminder the day before. Confirming a booking or recording any payment keeps it. 0 turns this off.</p></div>
         </div></div>
@@ -904,20 +863,6 @@
           <div class="field"><label for="scout_password">RentScout password</label><input id="scout_password" name="scout_password" type="password" autocomplete="new-password" placeholder="${s.scout_password_set ? 'Saved. Leave blank to keep it' : 'Enter the password'}">
             <p class="small muted" style="margin:.35rem 0 0">${s.scout_password_set ? 'A password is saved. Type a new one to replace it, or clear the username to remove the login.' : 'No password saved yet.'}</p></div>
         </div></div>
-      <div class="panel" id="paygatePanel"><h3>Online payments (PayGate.to)</h3>
-        <p class="small muted" style="margin-top:-.25rem">Lets guests pay online by card, Apple Pay, Google Pay, PayPal and more when they book or from their booking page. The money arrives as USDC in your own wallet. Online payments switch on once all three fields are filled in; clear any of them to switch it off.</p>
-        <label class="check" style="margin:0 0 1rem"><input type="checkbox" name="paygate_enabled" ${s.paygate_enabled ? 'checked' : ''}> <span><strong>Take payments online</strong>. Leave this off to collect payment yourself: guests then see your “How guests pay” instructions, and you record each payment on the booking.</span></label>
-        <div class="form-grid">
-          <div class="field full"><label for="paygate_endpoint">Your dedicated PayGate address</label><input id="paygate_endpoint" name="paygate_endpoint" type="url" autocomplete="off" placeholder="https://api-….paygate.to" value="${esc(s.paygate_endpoint || '')}">
-            <p class="small muted" style="margin:.35rem 0 0">From PayGate’s “Get my dedicated endpoint” form. Keep it private: guests never see it.</p></div>
-          <div class="field full"><label for="paygate_wallet">Wallet that gets paid (USDC on Polygon)</label><input id="paygate_wallet" name="paygate_wallet" autocomplete="off" placeholder="0x…" value="${esc(s.paygate_wallet || '')}">
-            <p class="small muted" style="margin:.35rem 0 0">Must be a USDC address on the <strong>Polygon</strong> network that you control. Check every character: money sent to a wrong address can’t be recovered.</p></div>
-          <div class="field full"><label for="paygate_checkout_domain">Checkout domain guests see</label><input id="paygate_checkout_domain" name="paygate_checkout_domain" autocomplete="off" placeholder="pay.${esc(location.hostname.replace(/^www\./, ''))}" value="${esc(s.paygate_checkout_domain || '')}">
-            <p class="small muted" style="margin:.35rem 0 0">A separate address for the payment page. Add it to this site’s domains in Vercel and point it there in your DNS first.</p></div>
-          <div class="field full"><label>Payment buttons on your checkout page</label>
-            <div class="pay-methods" id="payMethods" data-saved="${esc(JSON.stringify(s.paygate_methods || []))}"><span class="small muted">Loading the payment methods PayGate offers…</span></div>
-            <p class="small muted" style="margin:.45rem 0 0">Guests pick one of these on your own checkout page. A method only shows when the amount meets its minimum, and every method is run by an outside payment company that may ask a first-time payer for their details. A “More ways to pay” link to PayGate’s full list is always shown underneath.</p></div>
-        </div><div id="paygateStatus"><p class="small muted">Checking online payments…</p></div></div>
       <div class="panel" id="aiPanel"><h3>AI writing</h3>
         <p class="small muted" style="margin-top:-.25rem">The AI service that drafts emails for you under <strong>Write an email</strong>. It must accept the standard “chat completions” format, which most AI services do. Your key is only ever sent to that service.</p>
         <div class="form-grid">
@@ -948,11 +893,6 @@
       <div class="field"><label>New password (10+ characters)</label><input type="password" name="next" required minlength="10" autocomplete="new-password"></div>
       <button class="btn btn-dark">Update password</button></form>`;
     const addonCols = [{ key: 'name', label: 'Name', width: '2fr' }, { key: 'price', label: 'Price', type: 'number', width: '110px' }, { key: 'per', type: 'select', options: [['stay', 'per stay'], ['night', 'per night']], width: '130px' }];
-    const getPayAcc = repeater($('#payAcc'), [
-      { key: 'method', type: 'select', options: PAY_ACCOUNT_METHODS.map(x => [x, x]), width: '150px' },
-      { key: 'handle', label: 'Where to send it: $cashtag, email, phone or account number', width: '2fr' },
-      { key: 'name', label: 'Name on the account' },
-      { key: 'note', label: 'Note (optional)' }], s.pay_accounts || []);
     const getRv = repeater($('#rvAdd'), addonCols, s.rv_addons || []);
     const getLot = repeater($('#lotAdd'), addonCols, s.lot_addons || []);
     const RG = window.RFRegions;
@@ -965,18 +905,12 @@
     $('#sForm').onsubmit = async ev => {
       ev.preventDefault();
       const d = formData(ev.target);
-      const body = { ...d, tax_rate: Number(d.tax_pct) / 100, amenities: d.amenities_text.split('\n').map(x => x.trim()).filter(Boolean), rv_addons: getRv(), lot_addons: getLot(), faq: getFaq(), locations: getLoc(), pay_accounts: getPayAcc() };
+      const body = { ...d, tax_rate: Number(d.tax_pct) / 100, amenities: d.amenities_text.split('\n').map(x => x.trim()).filter(Boolean), rv_addons: getRv(), lot_addons: getLot(), faq: getFaq(), locations: getLoc() };
       delete body.tax_pct; delete body.amenities_text;
-      // The ticked payment buttons, sent only once the list has loaded so a list that didn't load never wipes them.
-      // An unticked box isn't sent by the form at all, so say so explicitly.
-      body.paygate_enabled = Boolean(d.paygate_enabled);
-      const payTicks = $$('#payMethods [data-pay-method]');
-      if (payTicks.length) body.paygate_methods = payTicks.filter(x => x.checked).map(x => x.value);
       try { await api('/settings', { method: 'PUT', body }); toast('Settings saved'); settings(); }
       catch (e) { toast(e.message, true); }
     };
     emailStatus();
-    paygateStatus();
     const sf = $('#sForm');
     const serp = () => {
       const title = sf.seo_title.value.trim() || sf.seo_title.placeholder, desc = sf.seo_description.value.trim() || sf.seo_description.placeholder;
@@ -993,32 +927,6 @@
       try { await api('/password', { method: 'POST', body: formData(ev.target) }); ev.target.reset(); toast('Password updated'); }
       catch (e) { toast(e.message, true); }
     };
-  }
-
-  // Says whether online payments are on, and which part still needs attention.
-  async function paygateStatus() {
-    const box = $('#paygateStatus');
-    if (!box) return;
-    let p;
-    try { p = await api('/paygate/status'); } catch (e) { box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; return; }
-    // Fill the tick list with what PayGate offers right now, with each method's fee and minimum. Ticked ones come first.
-    const ticks = $('#payMethods');
-    if (ticks && p.list?.length) {
-      let saved = [];
-      try { saved = JSON.parse(ticks.dataset.saved || '[]'); } catch {}
-      const order = id => { const i = saved.indexOf(id); return i === -1 ? 999 : i; };
-      ticks.innerHTML = [...p.list].sort((a, b) => order(a.id) - order(b.id)).map(x => `<label class="check" style="margin:0"><input type="checkbox" data-pay-method value="${esc(x.id)}" ${saved.includes(x.id) ? 'checked' : ''}>
-        <span>${esc(x.name)} <span class="small muted">· fee ${esc(x.fees)} · min ${esc(x.min)}${x.status !== 'active' ? ' · ' + esc(x.status) : ''}</span></span></label>`).join('');
-    } else if (ticks) ticks.innerHTML = '<span class="small muted">Enter your PayGate address and save, then choose the payment methods here.</span>';
-    const lines = [];
-    if (p.endpoint_ok === false) lines.push(`Your PayGate address isn’t answering (${esc(p.endpoint_error || 'no reply')}). Check it was copied in full.`);
-    if (p.domain_ok === false) lines.push(`The checkout domain <strong>${esc(p.domain)}</strong> isn’t passing requests to PayGate yet. Add it to this site’s domains in Vercel, point it there in your DNS, and wait a few minutes.`);
-    box.innerHTML = !p.enabled
-      ? `<div class="alert alert-ok">Online payments are switched off, so you collect payment yourself. Guests see your “How guests pay” instructions, and you record each payment on the booking.${p.ready ? ' Your PayGate details are saved, ready if you switch it on.' : ''}</div>`
-      : p.ready && p.endpoint_ok && p.domain_ok
-      ? `<div class="alert alert-ok">Online payments are on. Guests pay on <strong>${esc(p.domain)}</strong>, and ${p.providers} payment methods are available right now.</div>`
-      : p.ready ? `<div class="alert alert-warn">Online payments are switched on, but something isn’t working yet:<ul style="margin:.4rem 0 0;padding-left:1.2rem">${lines.map(l => `<li>${l}</li>`).join('')}</ul></div>`
-      : `<div class="alert alert-warn">Online payments are off${p.active === 'stripe' ? ' through PayGate (Stripe is being used instead)' : ''}. Still needed: ${p.missing.map(esc).join(', ')}.${p.endpoint_ok ? ` Your PayGate address is answering (${p.providers} payment methods available).` : ''}${lines.length ? ' ' + lines.join(' ') : ''}</div>`;
   }
 
   async function emailStatus() {

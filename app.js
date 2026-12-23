@@ -247,9 +247,6 @@ async function createBooking(body, { admin = false } = {}) {
     str(body.notes, 2000), admin ? 'admin' : 'web',
     kind, item.id, q.end, q.start, 0);
   if (!saved.changes) throw new HttpError(409, taken);
-  // How the guest said they'd like to pay, when it is one of the ways the business takes payment.
-  const prefers = str(body.pay_preference, 40);
-  if (prefers && mail.payOptions().includes(prefers)) await db.prepare('UPDATE bookings SET pay_preference = ? WHERE code = ?').run(prefers, code);
   return db.prepare('SELECT * FROM bookings WHERE code = ?').get(code);
 }
 
@@ -382,8 +379,7 @@ const api = express.Router();
 function publicSettings() {
   const { notify_email, reply_email, google_site_verification, phone, pay_accounts, paygate_enabled, paygate_endpoint, paygate_wallet, paygate_checkout_domain, paygate_provider, paygate_methods, scout_user, scout_password, ai_api_url, ai_model, ai_api_key, ...pub } = getSettings();
   pub.locations = (pub.locations || []).map(({ phone, ...l }) => l);
-  // pay_options: the names of the ways to pay (Zelle, Cash App…), for guests to choose from. Never the account details.
-  return { ...pub, payments_enabled: Boolean(onlinePayments()), pay_options: mail.payOptions() };
+  return { ...pub, payments_enabled: Boolean(onlinePayments()) };
 }
 // Public listings change rarely, so let Vercel's CDN serve them for a short while instead of running the function
 // (and querying the database) for every visitor. Bookings always re-check availability on the server.
@@ -549,34 +545,6 @@ api.post('/bookings/:code/pay', rateLimit(10, 60000), async (req, res) => {
   if (!onlinePayments()) throw new HttpError(400, 'Online payments are not enabled. You can pay at check-in.');
   if (b.payment_status === 'paid' || b.status === 'cancelled') throw new HttpError(409, 'This booking does not need payment.');
   res.json({ checkout_url: await createCheckout(b, req, req.body?.method) });
-});
-// The guest says how they'd like to pay (from their booking page). Staff are told, and send the details for it.
-api.post('/bookings/:code/pay-preference', rateLimit(12, 60000), async (req, res) => {
-  const b = await findBookingForCustomer(req.params.code, req.body?.email);
-  const method = str(req.body?.method, 40);
-  if (!mail.payOptions().includes(method)) throw new HttpError(400, 'Please choose one of the ways to pay shown.');
-  if (b.status === 'cancelled' || b.payment_status === 'paid') throw new HttpError(409, 'This booking does not need payment.');
-  // Payment comes after staff have confirmed the booking.
-  if (b.status === 'pending') throw new HttpError(409, 'We’re still checking availability for your dates. We’ll ask how you’d like to pay as soon as your booking is confirmed.');
-  if (b.pay_preference !== method) {
-    await db.prepare('UPDATE bookings SET pay_preference = ? WHERE id = ?').run(method, b.id);
-    const nb = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(b.id);
-    mail.queue(mail.staffPayPreference, nb, await unitName(nb));
-  }
-  res.json(await publicBooking(await db.prepare('SELECT * FROM bookings WHERE id = ?').get(b.id)));
-});
-// The guest says they have sent the payment. Nothing is recorded as paid: staff are told to check their account
-// and record it. A repeat within a few hours doesn't email staff again.
-api.post('/bookings/:code/paid-notice', rateLimit(8, 60000), async (req, res) => {
-  const b = await findBookingForCustomer(req.params.code, req.body?.email);
-  if (b.status === 'cancelled' || b.payment_status === 'paid') throw new HttpError(409, 'This booking does not need payment.');
-  if (b.status === 'pending') throw new HttpError(409, 'We’re still checking availability for your dates. There’s nothing to pay until your booking is confirmed.');
-  const note = str(req.body?.note, 300);
-  const recent = b.paid_claimed_at && Date.parse(String(b.paid_claimed_at).replace(' ', 'T') + 'Z') > Date.now() - 6 * 3600000;
-  await db.prepare("UPDATE bookings SET paid_claimed_at = datetime('now'), paid_claim_note = ? WHERE id = ?").run(note || b.paid_claim_note || null, b.id);
-  const nb = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(b.id);
-  if (!recent) mail.queue(mail.staffPaidNotice, nb, await unitName(nb), round2(payNow(nb)));
-  res.json(await publicBooking(nb));
 });
 // What the site's checkout page needs: the amount due now and the payment buttons to show.
 api.get('/bookings/:code/pay-options', rateLimit(30, 60000), async (req, res) => {
@@ -1065,8 +1033,6 @@ admin.patch('/bookings/:id', async (req, res) => {
 
 // ---------- payments (collected by staff, recorded here) ----------
 const PAY_METHODS = ['Zelle', 'Cash App', 'Chime', 'Apple Pay', 'Venmo', 'PayPal', 'Bank transfer', 'Cash', 'Check', 'Card (in person)', 'Card (online)', 'Other'];
-// The kinds of account the business can list for guests to pay to (Settings → Payments).
-const ACCOUNT_METHODS = ['Zelle', 'Cash App', 'Chime', 'Apple Pay', 'Venmo', 'PayPal', 'Bank transfer', 'Check', 'Cash', 'Other'];
 const paymentsOf = id => db.prepare('SELECT * FROM payments WHERE booking_id = ? ORDER BY paid_on, id').all(id);
 // A booking's amount paid and payment status always follow its payment history (refunds are negative amounts).
 async function syncPayments(bookingId) {
@@ -1079,8 +1045,6 @@ async function syncPayments(bookingId) {
 async function recordPayment(bookingId, { amount, method, note = '', paid_on = todayStr(), by = '' }) {
   await db.prepare('INSERT INTO payments (booking_id, amount, method, note, paid_on, recorded_by) VALUES (?,?,?,?,?,?)')
     .run(bookingId, round2(amount), method, note, paid_on, by);
-  // A recorded payment answers the guest's "I've sent the payment" notice.
-  if (amount > 0) await db.prepare('UPDATE bookings SET paid_claimed_at = NULL, paid_claim_note = NULL WHERE id = ?').run(bookingId);
   await syncPayments(bookingId);
 }
 const bookingWithPayments = async id => ({ booking: hydrate(await db.prepare(`${BOOKINGS_SQL} WHERE b.id = ?`).get(id)), payments: await paymentsOf(id) });
@@ -1134,8 +1098,8 @@ admin.delete('/blocks/:id', async (req, res) => {
   await db.prepare('DELETE FROM blocks WHERE id = ?').run(Number(req.params.id));
   res.json({ ok: true });
 });
-// Payment details for one guest: how they should pay, how much and by when. Saved on the booking, shown on the
-// guest's booking page and used in their emails; with `send`, also emailed to them now.
+// The payment request for one guest: how much, by when, and an optional note. Saved on the booking; with `send`,
+// emailed to them now. The guest replies to that email and payment is arranged with them from there.
 admin.put('/bookings/:id/payment-details', async (req, res) => {
   const b = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(req.params.id));
   if (!b) throw new HttpError(404, 'Booking not found.');
@@ -1146,7 +1110,6 @@ admin.put('/bookings/:id/payment-details', async (req, res) => {
   if (amount !== null && !(amount > 0 && amount < 1e6)) throw new HttpError(400, 'Enter an amount greater than $0, or leave it empty to ask for what is due.');
   if (send) {
     if (b.status === 'cancelled') throw new HttpError(400, 'This booking is cancelled, so there is nothing to ask the guest to pay.');
-    if (!(details || mail.standardPayText())) throw new HttpError(400, 'Write how the guest should pay before sending.');
     if (due && due < todayStr()) throw new HttpError(400, 'The “pay by” date is in the past.');
     if (!mail.mailEnabled()) throw new HttpError(400, 'Email is not set up. Add RESEND_API_KEY to the .env file.');
   }
@@ -1155,27 +1118,13 @@ admin.put('/bookings/:id/payment-details', async (req, res) => {
   if (send) {
     const nb = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(b.id);
     // With no amount entered, ask for what is due now (the first month of a monthly stay, otherwise the balance).
-    const r = await mail.paymentDetails({ ...nb, pay_request_amount: amount ?? payNow(nb) }, await unitName(nb));
+    const r = await mail.paymentRequest({ ...nb, pay_request_amount: amount ?? payNow(nb) }, await unitName(nb));
     // A 400 so staff see the reason (the error handler hides the details of 5xx errors).
     if (!r.ok) throw new HttpError(400, 'Saved, but the email couldn’t be sent: ' + r.error);
     await db.prepare("UPDATE bookings SET pay_sent_at = datetime('now') WHERE id = ?").run(b.id);
     sent = true;
   }
   res.json({ sent, to: b.customer_email, booking: hydrate(await db.prepare(`${BOOKINGS_SQL} WHERE b.id = ?`).get(b.id)) });
-});
-// Emails the guest asking how they would like to pay, with a link to choose on their booking page.
-admin.post('/bookings/:id/ask-payment', async (req, res) => {
-  const b = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(req.params.id));
-  if (!b) throw new HttpError(404, 'Booking not found.');
-  if (b.status === 'cancelled') throw new HttpError(400, 'This booking is cancelled, so there is nothing to ask the guest to pay.');
-  if (b.payment_status === 'paid') throw new HttpError(400, 'This booking is already paid in full.');
-  if (!mail.payOptions().length) throw new HttpError(400, 'Save your payment accounts first, under Settings → Payments. They are the choices the guest is offered.');
-  if (!mail.mailEnabled()) throw new HttpError(400, 'Email is not set up. Add RESEND_API_KEY to the .env file.');
-  const r = await mail.payPreferenceRequest(b, await unitName(b));
-  // A 400 so staff see the reason (the error handler hides the details of 5xx errors).
-  if (!r.ok) throw new HttpError(400, 'The email couldn’t be sent: ' + r.error);
-  await db.prepare("UPDATE bookings SET pay_asked_at = datetime('now') WHERE id = ?").run(b.id);
-  res.json({ ok: true, to: b.customer_email, booking: hydrate(await db.prepare(`${BOOKINGS_SQL} WHERE b.id = ?`).get(b.id)) });
 });
 admin.post('/bookings/:id/email', async (req, res) => {
   const b = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(req.params.id));
@@ -1290,10 +1239,8 @@ async function bookingStatusFacts(b, unit) {
     b.status === 'cancelled' && b.amount_paid > 0 ? `The business still holds ${usd(b.amount_paid)} that this client paid. Whether and how much is refunded follows the cancellation policy and is decided by staff. Do not state a refund amount or date, and do not describe the money as covering a stay, unless the staff member says so.` : '',
     b.status !== 'cancelled' ? (b.lease_sent_at ? `The ${agreement} was emailed to the client on ${String(b.lease_sent_at).slice(0, 10)}. It is for their records; they do not need to sign or return it.`
       : `The ${agreement} has not been sent yet. It is emailed automatically once the booking is confirmed and paid (in full, or the first month of a monthly stay).`) : '',
-    balance > 0 && String(b.pay_details || mail.standardPayText()).trim() ? `How this client pays${b.pay_details ? ' (details written for them)' : ''}: ${String(b.pay_details || mail.standardPayText()).trim()}` : '',
-    b.pay_preference ? `The client said they would like to pay by ${b.pay_preference}.` : (b.pay_asked_at ? `The client was asked on ${String(b.pay_asked_at).slice(0, 10)} how they would like to pay and has not answered yet.` : ''),
-    b.paid_claimed_at && b.payment_status !== 'paid' ? `On ${String(b.paid_claimed_at).slice(0, 10)} the client said they had sent a payment${b.paid_claim_note ? ` (their note: “${str(b.paid_claim_note, 200)}”)` : ''}. Staff have not recorded it yet, so do not thank them for a payment as if it has been received unless the staff member says it arrived.` : '',
-    b.pay_sent_at ? `Payment details were emailed to the client on ${String(b.pay_sent_at).slice(0, 10)}${b.pay_request_amount ? `, asking for ${usd(b.pay_request_amount)}` : ''}${b.pay_due_date ? ` by ${b.pay_due_date}` : ''}.` : '',
+    balance > 0 && String(b.pay_details || mail.standardPayText()).trim() ? `Note about payment for this client: ${String(b.pay_details || mail.standardPayText()).trim()}` : '',
+    b.pay_sent_at ? `A payment request was emailed to the client on ${String(b.pay_sent_at).slice(0, 10)}${b.pay_request_amount ? `, asking for ${usd(b.pay_request_amount)}` : ''}${b.pay_due_date ? ` by ${b.pay_due_date}` : ''}.` : '',
     b.notes ? `The client’s own note on the booking: “${str(b.notes, 400)}”` : '',
     `What happens next: ${next}`
   ].filter(Boolean);
@@ -1599,10 +1546,6 @@ admin.put('/settings', async (req, res) => {
     if (key === 'scout_user') { v = str(v, 100); if (!v) await setSetting('scout_password', ''); }
     if (key === 'scout_password') { v = str(v, 200); if (!v || ('scout_user' in body && !str(body.scout_user))) continue; }
     // PayGate.to online payments.
-    if (key === 'pay_accounts') {
-      if (!Array.isArray(v)) throw new HttpError(400, 'Invalid payment accounts.');
-      v = v.filter(a => a && str(a.handle)).slice(0, 12).map(a => ({ method: ACCOUNT_METHODS.includes(a.method) ? a.method : 'Other', handle: str(a.handle, 160), name: str(a.name, 100), note: str(a.note, 200) }));
-    }
     if (key === 'paygate_enabled') v = v === true || v === 'true' || v === 'on';
     if (key === 'paygate_endpoint') { v = str(v, 300).replace(/\/+$/, ''); if (v && !/^https:\/\/[^\s/]+\.[^\s/]+$/i.test(v)) throw new HttpError(400, 'The PayGate address must look like https://api-….paygate.to'); }
     if (key === 'paygate_wallet') { v = str(v, 60); if (v && !WALLET_RE.test(v)) throw new HttpError(400, 'The wallet address must be a Polygon address: 0x followed by 40 letters and numbers.'); }

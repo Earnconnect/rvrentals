@@ -230,67 +230,32 @@ function bookingRows(b, itemName) {
   ]);
 }
 // The business's own payment instructions (Admin → Settings), shown while there is something left to pay.
-// A booking can carry payment details written for that guest; those replace the standard instructions.
-// The standard "how to pay" is the written instructions only. The business's payment accounts (Zelle, Cash App,
-// Chime and so on) are options staff pick from for each guest; none is shown to a guest until it is chosen for them.
+// Payment is arranged by email: staff send a payment request, the guest replies, and they settle it between them.
 export const standardPayText = () => String(getSettings().payment_instructions || '').trim();
-const payText = b => String(b.pay_details || standardPayText()).trim();
 const howToPay = b => {
-  const text = payText(b);
-  return text && balanceOf(b) > 0 ? box(esc(text).replace(/\n/g, '<br>'), { tone: 'info', title: 'How to pay' }) : '';
+  const text = standardPayText();
+  return text && balanceOf(b) > 0 ? box(esc(text).replace(/\n/g, '<br>'), { tone: 'info', title: 'About payment' }) : '';
 };
-// The ways the business takes payment, by name only (Zelle, Cash App…): one per kind of account saved in Settings.
-// Guests choose from these names; the account details themselves are only ever sent by staff.
-export const payOptions = () => [...new Set((Array.isArray(getSettings().pay_accounts) ? getSettings().pay_accounts : []).filter(a => a && a.method && a.handle).map(a => a.method))];
-const payWayList = () => { const w = payOptions(); return w.length > 1 ? `${w.slice(0, -1).join(', ')} or ${w.at(-1)}` : w[0] || ''; };
-// What is due right now: the first month of a monthly stay (then a month at a time), otherwise the balance.
-const dueNowOf = b => {
-  const balance = balanceOf(b);
-  if (!(b.due_now > 0) || b.due_now >= b.total) return balance;
-  return Math.min(balance, firstMonthPaid(b) ? b.due_now : Math.round((b.due_now - b.amount_paid) * 100) / 100);
-};
-// Whether an email should ask the guest how they'd like to pay: something is owed, they haven't chosen, staff
-// haven't already written details for them, and the business has payment accounts to choose from.
-const shouldAskPay = (b, paymentLink = false) => !paymentLink && !b.pay_preference && !b.pay_details && balanceOf(b) > 0 && payOptions().length > 0;
-const payAskBox = b => {
-  const monthly = b.due_now > 0 && b.due_now < b.total && !firstMonthPaid(b);
-  return box(`<strong>Next step: how would you like to pay?</strong> ${money(dueNowOf(b))} is due now${monthly ? ' for your first month' : ''}. You can pay by ${esc(payWayList())}. Tap the button below to choose, and we’ll email you the details for it.`, { tone: 'info', title: 'Payment' });
-};
-// Asks a guest how they would like to pay, with a link to choose on their booking page.
-export async function payPreferenceRequest(b, itemName) {
-  const first = b.customer_name.split(' ')[0], options = payOptions(), amount = balanceOf(b);
-  const list = options.length > 1 ? `${options.slice(0, -1).join(', ')} or ${options.at(-1)}` : options[0] || '';
-  return sendMail({
-    kind: 'pay_preference_request', to: b.customer_email, subject: `How would you like to pay? · ${b.code}`,
-    html: layout({ preheader: `Choose how you’d like to pay for ${itemName}.`, hero: await unitPhoto(b), eyebrow: 'Payment', status: { label: 'Your choice needed', tone: 'info' },
-      title: `${first}, how would you like to pay?`,
-      intro: `Your booking has <strong>${money(amount)}</strong> to pay. Tell us which way suits you and we’ll send you the details for it.`,
-      body: (list ? box(`You can pay by <strong>${esc(list)}</strong>.`, { title: 'Ways to pay' }) : '')
-        + p('Tap the button below to choose. It takes a few seconds. You can also simply reply to this email with your choice.')
-        + bookingRows(b, itemName),
-      cta: { label: 'Choose how to pay', url: `${manageUrl(b)}#pay` },
-      footerNote: 'We’ll only ever send payment details to this email address, from this address.' }),
-    text: plain([`${first}, how would you like to pay for booking ${b.code}?`, list ? `You can pay by ${list}.` : '', '', `Choose here: ${manageUrl(b)}#pay`, 'Or reply to this email with your choice.'])
-  });
-}
-// Payment details for one guest, sent by staff: how much to pay, by when, and how.
-export async function paymentDetails(b, itemName) {
+// The payment request: how much is due and by when, with any note from staff. The guest replies to it to arrange
+// payment; replies go to the business's reply inbox.
+export async function paymentRequest(b, itemName) {
   const first = b.customer_name.split(' ')[0];
   const amount = b.pay_request_amount > 0 ? b.pay_request_amount : balanceOf(b), due = b.pay_due_date || '';
-  const text = payText(b);
+  const note = String(b.pay_details || '').trim();
   const what = `${b.kind === 'rv' ? 'RV rental' : 'RV site'} booking`;
   return sendMail({
-    kind: 'payment_details', to: b.customer_email, subject: `Payment details for your booking · ${b.code}`,
-    html: layout({ preheader: `${money(amount)}${due ? ` due by ${fmtShort(due)}` : ' to pay'} · ${itemName}`, hero: await unitPhoto(b), eyebrow: 'Payment details', status: { label: 'Awaiting payment', tone: 'warn' },
-      title: `${first}, here’s how to pay for your booking`,
-      intro: `To ${b.status === 'pending' ? 'secure' : 'complete'} your ${what}, please pay <strong>${money(amount)}</strong>${due ? ` by <strong>${fmtDate(due)}</strong>` : ''}. The details are below.`,
-      body: rows([['Amount to pay', money(amount), true], due ? ['Pay by', fmtDate(due)] : null, ['Reference to include', b.code, true]])
-        + box(esc(text).replace(/\n/g, '<br>'), { tone: 'info', title: 'How to pay' })
-        + p(`Please include your confirmation code <strong>${esc(b.code)}</strong> with your payment so we can match it to your booking. We’ll email your receipt as soon as it arrives.`)
+    kind: 'payment_request', to: b.customer_email, subject: `Payment due for your booking · ${b.code}`,
+    html: layout({ preheader: `${money(amount)}${due ? ` due by ${fmtShort(due)}` : ' is due'} · reply to this email to pay`, hero: await unitPhoto(b), eyebrow: 'Payment request', status: { label: 'Awaiting payment', tone: 'warn' },
+      title: `${first}, your payment is due`,
+      intro: `To ${b.status === 'pending' ? 'secure' : 'complete'} your ${what}, <strong>${money(amount)}</strong> is due${due ? ` by <strong>${fmtDate(due)}</strong>` : ''}.`,
+      body: rows([['Amount due', money(amount), true], due ? ['Pay by', fmtDate(due)] : null, ['Booking', b.code, true]])
+        + box('<strong>Reply to this email</strong> and we’ll arrange your payment with you directly. Tell us how you’d like to pay and we’ll send what you need.', { tone: 'info', title: 'How to pay' })
+        + (note ? quote(note) : '')
+        + p('We’ll email your receipt as soon as your payment is received.')
         + bookingRows(b, itemName),
       cta: { label: 'View your booking', url: manageUrl(b) },
-      footerNote: 'Only pay using the details in this email. If anything looks different from what you expected, reply to this email before sending money.' }),
-    text: plain([`${first}, here's how to pay for your booking ${b.code}.`, '', `Amount to pay: ${money(amount)}`, due ? `Pay by: ${fmtDate(due)}` : '', `Reference: ${b.code}`, '', 'How to pay:', text, '', `View your booking: ${manageUrl(b)}`])
+      footerNote: 'We only arrange payment by email from this address. If a message about payment looks different from what you expected, reply here before sending money.' }),
+    text: plain([`${first}, your payment is due for booking ${b.code}.`, '', `Amount due: ${money(amount)}`, due ? `Pay by: ${fmtDate(due)}` : '', '', 'Reply to this email and we will arrange your payment with you directly.', note, '', `View your booking: ${manageUrl(b)}`])
   });
 }
 // Where a guest actually goes: the site or campground they booked, or the RV's pickup place. The business's own
@@ -327,21 +292,16 @@ export async function bookingReceived(b, itemName, { paymentLink = false } = {})
   const title = confirmed ? `You’re booked, ${first}!` : `We’ve got your booking, ${first}`;
   const intro = confirmed ? `Your ${b.kind === 'rv' ? 'RV rental' : 'RV site'} is confirmed. Here’s everything you need for your trip.`
     : paymentLink ? 'Your dates are being held. Complete your payment to confirm the booking, or pay at check-in and our team will confirm it shortly.'
-    : `Your dates are held while our team checks availability. We’ll confirm by email within a few business hours.${payOptions().length ? ' Once it’s confirmed, we’ll ask how you’d like to pay. There’s nothing to pay yet.' : ''}`;
-  // The payment question waits until the booking is confirmed (staff check availability first). A booking that
-  // staff created already confirmed asks straight away.
-  const askPay = confirmed && shouldAskPay(b, paymentLink);
-  const askLater = !confirmed && !paymentLink && payOptions().length > 0;
-  const wayList = payWayList();
+    : 'Your dates are held while our team checks availability. We’ll confirm by email within a few business hours. There’s nothing to pay yet: once it’s confirmed, we’ll email you about payment.';
   return sendMail({
     kind: 'booking_received', to: b.customer_email,
     subject: `${confirmed ? 'Booking confirmed' : 'Booking received'} · ${b.code}`,
     html: layout({ preheader: `${itemName} · ${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, hero: await unitPhoto(b),
       eyebrow: confirmed ? 'Booking confirmed' : 'Booking received', status: bookingStatus(b), title, intro,
-      body: (askPay ? payAskBox(b) : '') + bookingRows(b, itemName) + (paymentLink || askPay || askLater ? '' : howToPay(b)) + (confirmed ? await arrivalInfo(b) : ''),
-      cta: askPay ? { label: 'Choose how to pay', url: `${manageUrl(b)}#pay` } : { label: paymentLink && !confirmed ? 'View booking & pay' : 'View or manage your booking', url: manageUrl(b) },
+      body: bookingRows(b, itemName) + (paymentLink || !confirmed ? '' : howToPay(b)) + (confirmed ? await arrivalInfo(b) : ''),
+      cta: { label: paymentLink && !confirmed ? 'View booking & pay' : 'View or manage your booking', url: manageUrl(b) },
       footerNote: `<strong>Cancellation policy:</strong> ${esc(getSettings().cancellation_policy)}` }),
-    text: plain([title, '', intro, '', `Confirmation code: ${b.code}`, `${itemName}`, `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, `Total: ${money(b.total)}`, '', askPay ? `Next step: choose how to pay (${wayList}): ${manageUrl(b)}#pay` : `Manage your booking: ${manageUrl(b)}`])
+    text: plain([title, '', intro, '', `Confirmation code: ${b.code}`, `${itemName}`, `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, `Total: ${money(b.total)}`, '', `Manage your booking: ${manageUrl(b)}`])
   });
 }
 // ---------- lease agreement ----------
@@ -396,16 +356,15 @@ export async function customEmail({ to, name = '', subject, message, booking = n
 export async function bookingConfirmed(b, itemName, opts) {
   const first = b.customer_name.split(' ')[0];
   const lease = await leaseFor(b, opts);
-  // Confirmed and something to pay: this is where the guest is asked how they'd like to pay.
-  const askPay = shouldAskPay(b);
+  const owes = balanceOf(b) > 0;
   return sendWithLease(b, lease, {
     kind: 'booking_confirmed', to: b.customer_email, subject: `Booking confirmed · ${b.code}`,
     html: layout({ preheader: `See you on ${fmtDate(b.start_date)}!`, hero: await unitPhoto(b), eyebrow: 'You’re all set', status: { label: 'Confirmed', tone: 'ok' },
-      title: `You’re confirmed, ${first}!`, intro: `Great news: your ${b.kind === 'rv' ? 'RV rental' : 'RV site'} is confirmed. ${askPay ? 'There’s one step left: choosing how you’d like to pay.' : 'We can’t wait to see you.'}`,
-      body: leaseNote(lease) + (askPay ? payAskBox(b) : '') + bookingRows(b, itemName) + (askPay ? '' : howToPay(b)) + await arrivalInfo(b),
-      cta: askPay ? { label: 'Choose how to pay', url: `${manageUrl(b)}#pay` } : { label: 'View your booking', url: manageUrl(b) } }),
+      title: `You’re confirmed, ${first}!`, intro: `Great news: your ${b.kind === 'rv' ? 'RV rental' : 'RV site'} is confirmed. ${owes ? 'We’ll email you separately about payment.' : 'We can’t wait to see you.'}`,
+      body: leaseNote(lease) + bookingRows(b, itemName) + howToPay(b) + await arrivalInfo(b),
+      cta: { label: 'View your booking', url: manageUrl(b) } }),
     text: plain([`You're confirmed, ${first}!`, lease ? `Your ${lease.title} is attached.` : '', '', `${b.code} · ${itemName}`, `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`, '',
-      askPay ? `Next step: choose how to pay ${money(dueNowOf(b))} (${payWayList()}): ${manageUrl(b)}#pay` : `View your booking: ${manageUrl(b)}`])
+      `View your booking: ${manageUrl(b)}`])
   });
 }
 // Receipt for one payment recorded by staff (or taken online). Falls back to the booking's total paid.
@@ -540,15 +499,8 @@ function staff(kind, subject, title, list, extra = '', path = '', tone = 'info')
     text: plain([title, '', ...list.filter(Boolean).map(([k, v]) => `${k}: ${v}`), '', `${BASE_URL}/admin${path}`])
   });
 }
-export const staffPayPreference = (b, itemName) => staff('staff_pay_preference', `${b.customer_name} wants to pay by ${b.pay_preference} · ${b.code}`, 'A guest chose how to pay',
-  [['Wants to pay by', b.pay_preference, true], ['Code', b.code], ['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['Unit', itemName], ['Dates', `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`], ['Balance', money(balanceOf(b))]],
-  p(`Open the booking, tap your <strong>${esc(b.pay_preference)}</strong> account under “Payment details for this guest”, and email it to them.`), '#bookings', 'ok');
-export const staffPaidNotice = (b, itemName, due) => staff('staff_paid_notice', `${b.customer_name} says they’ve paid · ${b.code}`, 'A guest says they’ve sent a payment',
-  [['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['Code', b.code, true], ['Unit', itemName], ['Amount due now', money(due), true],
-    b.pay_preference ? ['Paying by', b.pay_preference] : null, ['Balance on the booking', money(balanceOf(b))]],
-  (b.paid_claim_note ? quote(b.paid_claim_note) : '') + p('This is the guest’s word, not a confirmed payment. Check your account, then open the booking and record the payment under <strong>Payments</strong>. That sends their receipt.'), '#bookings', 'warn');
 export const staffNewBooking = (b, itemName) => staff('staff_booking', `New booking ${b.code} · ${itemName} · ${fmtDate(b.start_date)}`, 'New booking',
-  [['Code', b.code, true], ['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['Unit', itemName], ['Dates', `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)} (${b.nights} nights)`], ['Total', money(b.total), true], ['Status', b.status], b.pay_preference ? ['Wants to pay by', b.pay_preference, true] : null],
+  [['Code', b.code, true], ['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['Unit', itemName], ['Dates', `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)} (${b.nights} nights)`], ['Total', money(b.total), true], ['Status', b.status]],
   b.notes ? quote(b.notes) : '', '#bookings', 'ok');
 export const staffCancelled = (b, itemName) => staff('staff_cancel', `Guest cancelled ${b.code} · ${itemName}`, 'A guest cancelled online',
   [['Code', b.code, true], ['Guest', `${b.customer_name} · ${b.customer_email}`], ['Unit', itemName], ['Dates', `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`], ['Amount paid', money(b.amount_paid)]],

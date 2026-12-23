@@ -307,7 +307,6 @@ export const DEFAULT_SETTINGS = {
   tax_rate: 0.07,
   // Payment is collected by staff, not online. Shown in booking emails and on the guest's booking page.
   // The accounts guests can pay to (Zelle, Cash App, Chime…). Shown only to guests with a booking, never site-wide.
-  pay_accounts: [],
   payment_instructions: 'We collect payment directly, not online. After we confirm your booking, our team will contact you with how to pay. The balance is due by pickup or check-in.',
   // Website requests that are still pending with no payment after this many days are cancelled, freeing the dates (0 = never).
   hold_days: 3,
