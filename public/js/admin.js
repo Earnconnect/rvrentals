@@ -845,8 +845,8 @@
         <p class="small muted" style="margin-top:-.25rem">You collect payment yourselves, by email. On a confirmed booking, press <strong>Email payment request</strong>: the guest gets an email asking for the amount, replies to it, and you arrange the payment with them from your inbox. When the money arrives, record it on the booking (Bookings → open a booking → Payments) and the guest gets a receipt.</p>
         <div class="form-grid">
           <div class="field full"><label>Standard payment note (optional; added to booking emails and the guest’s booking page)</label><textarea name="payment_instructions" style="min-height:90px" placeholder="e.g. The first month is due before move-in. Reply to our payment email and we’ll arrange it with you.">${esc(s.payment_instructions || '')}</textarea></div>
-          <div class="field"><label>Release unpaid website requests after (days)</label><input name="hold_days" type="number" min="0" max="30" value="${esc(s.hold_days ?? 3)}">
-            <p class="small muted" style="margin:.35rem 0 0">Requests still <em>pending</em> with no payment are cancelled after this many days, freeing the dates. The guest is emailed a reminder the day before. Confirming a booking or recording any payment keeps it. 0 turns this off.</p></div>
+          <div class="field"><label>Remind me about unconfirmed requests after (days)</label><input name="hold_days" type="number" min="0" max="30" value="${esc(s.hold_days ?? 3)}">
+            <p class="small muted" style="margin:.35rem 0 0">If a website request is still <em>pending</em> after this many days, you get one reminder email to confirm or cancel it. Nothing is cancelled automatically and the guest is not emailed. 0 turns the reminder off.</p></div>
         </div></div>
       <div class="panel"><h3>RV rental add-ons</h3><div id="rvAdd"></div></div>
       <div class="panel"><h3>RV site add-ons</h3><div id="lotAdd"></div></div>

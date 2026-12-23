@@ -508,6 +508,9 @@ export const staffCancelled = (b, itemName) => staff('staff_cancel', `Guest canc
 export const staffHoldReleased = (b, itemName, days) => staff('staff_hold_released', `Released unpaid request ${b.code} · ${itemName}`, 'An unpaid request was released',
   [['Code', b.code, true], ['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['Unit', itemName], ['Dates', `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`]],
   p(`No payment was recorded within ${days} days, so the booking was cancelled and its dates are open again. The guest was emailed. To keep it, restore it in the back office and record a payment.`), '#bookings', 'warn');
+export const staffRequestWaiting = (b, itemName, days) => staff('staff_request_waiting', `Still waiting for you: request ${b.code} · ${itemName}`, 'A booking request is still waiting',
+  [['Code', b.code, true], ['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['Unit', itemName], ['Dates', `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`]],
+  p(`This request came in ${days} days ago and is still pending. The guest is waiting to hear from you, and the dates stay held until you decide. Open it in the back office to confirm it or cancel it.`), '#bookings', 'warn');
 export const staffInquiry = (i, listingTitle) => staff('staff_inquiry', `New ${i.kind} inquiry · ${listingTitle}`, `New sales ${i.kind === 'info' ? 'question' : i.kind}`,
   [['Listing', listingTitle], ['From', `${i.name} · ${i.email}${i.phone ? ' · ' + i.phone : ''}`], i.offer_amount ? ['Offer', money(i.offer_amount), true] : null, i.preferred_date ? ['Preferred date', fmtDate(i.preferred_date)] : null],
   i.message ? quote(i.message) : '', '#inquiries');

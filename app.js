@@ -272,15 +272,28 @@ async function publicBooking(b) {
 
 // ---------- unpaid holds ----------
 // A website request that staff haven't confirmed and that has no payment holds its dates for hold_days days.
-// The guest is warned a day before, then the request is cancelled and the dates are freed. 0 turns this off.
+// With online payments on, the guest is warned a day before, then the request is cancelled and the dates are freed.
+// With payment arranged by email (the normal case) a pending request has nothing to pay yet, so nothing is
+// cancelled and the guest is not chased: staff get one reminder that the request is still waiting. 0 turns this off.
 const holdDays = () => Math.max(0, Math.min(30, parseInt(getSettings().hold_days, 10) || 0));
 const isHeld = b => b.status === 'pending' && b.source === 'web' && b.amount_paid <= 0;
-const holdUntil = b => holdDays() && isHeld(b) ? addDays(String(b.created_at).slice(0, 10), holdDays()) : null;
+const holdUntil = b => holdDays() && onlinePayments() && isHeld(b) ? addDays(String(b.created_at).slice(0, 10), holdDays()) : null;
 async function releaseUnpaidHolds() {
   const days = holdDays();
   if (!days) return { warned: 0, released: 0 };
   const held = `status = 'pending' AND source = 'web' AND amount_paid <= 0 AND start_date > ?`;
   let warned = 0, released = 0;
+  if (!onlinePayments()) {
+    const waiting = await db.prepare(`SELECT * FROM bookings WHERE ${held} AND hold_warned_at IS NULL AND created_at <= datetime('now', ?)`).all(todayStr(), `-${days} days`);
+    let reminded = 0;
+    for (const b of waiting) {
+      const r = await db.prepare("UPDATE bookings SET hold_warned_at = datetime('now') WHERE id = ? AND hold_warned_at IS NULL").run(b.id);
+      if (!r.changes) continue;
+      reminded++;
+      mail.queue(mail.staffRequestWaiting, b, await unitName(b), days);
+    }
+    return { warned, released, reminded };
+  }
   // Release: past the hold, and (when holds are 2+ days) warned at least ~a day ago.
   const due = await db.prepare(`SELECT * FROM bookings WHERE ${held} AND created_at <= datetime('now', ?)
     AND (? < 2 OR hold_warned_at <= datetime('now', '-20 hours'))`).all(todayStr(), `-${days} days`, days);
@@ -1519,7 +1532,7 @@ admin.put('/settings', async (req, res) => {
     let v = body[key];
     if (key === 'tax_rate') { v = Number(v); if (!(v >= 0 && v < 0.5)) throw new HttpError(400, 'Tax rate must be between 0 and 0.5 (e.g. 0.07 for 7%).'); }
     if (key === 'max_site_guests') v = Math.max(1, parseInt(v, 10) || 1);
-    if (key === 'hold_days') { v = parseInt(v, 10); if (!(v >= 0 && v <= 30)) throw new HttpError(400, 'Hold days must be between 0 and 30 (0 turns automatic release off).'); }
+    if (key === 'hold_days') { v = parseInt(v, 10); if (!(v >= 0 && v <= 30)) throw new HttpError(400, 'The reminder days must be between 0 and 30 (0 turns the reminder off).'); }
     if (key === 'rv_addons' || key === 'lot_addons') {
       if (!Array.isArray(v)) throw new HttpError(400, 'Invalid add-ons.');
       v = v.filter(a => str(a.name)).map((a, i) => ({
