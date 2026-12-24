@@ -304,7 +304,7 @@ async function todoList() {
     ELSE 'Site ' || COALESCE((SELECT code FROM lots WHERE id = b.item_id), '?') END AS item_name FROM bookings b
     WHERE (b.status = 'pending' OR (b.status IN ('confirmed', 'checked_in') AND b.payment_status != 'paid')) AND b.end_date >= ? ORDER BY b.start_date LIMIT 200`).all(today);
   const todo = { confirm: [], ask: [], waiting: [] };
-  for (const b of list) {
+  for (const b of list.map(hydrate)) {
     if (b.status === 'pending') todo.confirm.push(b);
     else if (firstMonthPaid(b) || b.total - b.amount_paid <= 0.005) continue;
     else if (!b.pay_sent_at) todo.ask.push({ ...b, owed: round2(payNow(b)) });
@@ -1023,8 +1023,8 @@ admin.get('/stats', async (req, res) => {
     unread_chats: unreadChats,
     active_listings: activeListings,
     revenue: months.map((month, i) => ({ month, rentals: round2(monthly[i * 2]), sales: round2(monthly[i * 2 + 1]) })),
-    arrivals,
-    departures
+    arrivals: arrivals.map(hydrate),
+    departures: departures.map(hydrate)
   });
 });
 
