@@ -278,6 +278,40 @@ async function publicBooking(b) {
 const holdDays = () => Math.max(0, Math.min(30, parseInt(getSettings().hold_days, 10) || 0));
 const isHeld = b => b.status === 'pending' && b.source === 'web' && b.amount_paid <= 0;
 const holdUntil = b => holdDays() && onlinePayments() && isHeld(b) ? addDays(String(b.created_at).slice(0, 10), holdDays()) : null;
+// ---------- arrival details ----------
+// A couple of days before a confirmed, paid-up stay, the guest is emailed when and where to arrive. An RV whose
+// pickup location is only a town has no address to send, so staff are reminded to send it themselves.
+const arrivalDays = () => Math.max(0, Math.min(14, parseInt(getSettings().arrival_email_days, 10) || 0));
+async function sendArrivalDetails() {
+  const days = arrivalDays();
+  if (!days || !mail.mailEnabled()) return { sent: 0, reminded: 0 };
+  const soon = await db.prepare("SELECT * FROM bookings WHERE status = 'confirmed' AND arrival_sent_at IS NULL AND start_date >= ? AND start_date <= ?").all(todayStr(), addDays(todayStr(), days));
+  let sent = 0, reminded = 0;
+  for (const b of soon) {
+    if (!(b.payment_status === 'paid' || firstMonthPaid(b))) continue;
+    const r = await db.prepare("UPDATE bookings SET arrival_sent_at = datetime('now') WHERE id = ? AND arrival_sent_at IS NULL").run(b.id);
+    if (!r.changes) continue;
+    const place = await mail.arrivalPlace(b), unit = await unitName(b);
+    if (b.kind === 'rv' && !place.exact) { reminded++; mail.queue(mail.staffSendPickup, b, unit, place.place); }
+    else { sent++; mail.queue(mail.arrivalDetails, b, unit); }
+  }
+  return { sent, reminded };
+}
+// What staff need to do next, for the dashboard: requests to answer, payments to ask for, payments to chase.
+async function todoList() {
+  const today = todayStr();
+  const list = await db.prepare(`SELECT b.*, CASE b.kind WHEN 'rv' THEN COALESCE((SELECT name FROM rvs WHERE id = b.item_id), '?')
+    ELSE 'Site ' || COALESCE((SELECT code FROM lots WHERE id = b.item_id), '?') END AS item_name FROM bookings b
+    WHERE (b.status = 'pending' OR (b.status IN ('confirmed', 'checked_in') AND b.payment_status != 'paid')) AND b.end_date >= ? ORDER BY b.start_date LIMIT 200`).all(today);
+  const todo = { confirm: [], ask: [], waiting: [] };
+  for (const b of list) {
+    if (b.status === 'pending') todo.confirm.push(b);
+    else if (firstMonthPaid(b) || b.total - b.amount_paid <= 0.005) continue;
+    else if (!b.pay_sent_at) todo.ask.push({ ...b, owed: round2(payNow(b)) });
+    else todo.waiting.push({ ...b, owed: round2(b.pay_request_amount > 0 ? b.pay_request_amount : payNow(b)), overdue: Boolean(b.pay_due_date && b.pay_due_date < today) });
+  }
+  return todo;
+}
 async function releaseUnpaidHolds() {
   const days = holdDays();
   if (!days) return { warned: 0, released: 0 };
@@ -725,7 +759,7 @@ api.get('/cron/daily', async (req, res) => {
   // Check PayGate payments first, so a paid booking isn't released as unpaid.
   let paygate = 0;
   try { paygate = await reconcilePaygate(); } catch (e) { console.error('PayGate check failed:', e.message); }
-  res.json({ paygate, holds: await releaseUnpaidHolds() });
+  res.json({ paygate, holds: await releaseUnpaidHolds(), arrivals: await sendArrivalDetails() });
 });
 
 // Which deployment this is. The back office asks before loading its scripts, so it always runs the newest ones.
@@ -945,6 +979,7 @@ admin.get('/schema', async (req, res) => {
 admin.get('/stats', async (req, res) => {
   // Also run the unpaid-hold check here, so it happens even if the daily job is delayed.
   await releaseUnpaidHolds();
+  try { await sendArrivalDetails(); } catch (e) { console.error('Arrival emails failed:', e.message); }
   const today = todayStr(), week = addDays(today, 7), month = today.slice(0, 7);
   const live = "status NOT IN ('cancelled')";
   // Each query is a network round trip to the database, so run them all at once.
@@ -981,6 +1016,7 @@ admin.get('/stats', async (req, res) => {
     lot_occupancy: { occupied: lotsOcc, total: lotsTotal },
     fleet_out: { out: rvsOut, total: fleet },
     pending_bookings: pendingBookings,
+    todo: await todoList(),
     pending_reviews: pendingReviews,
     new_inquiries: newInquiries,
     new_messages: newMessages,
@@ -1532,6 +1568,7 @@ admin.put('/settings', async (req, res) => {
     let v = body[key];
     if (key === 'tax_rate') { v = Number(v); if (!(v >= 0 && v < 0.5)) throw new HttpError(400, 'Tax rate must be between 0 and 0.5 (e.g. 0.07 for 7%).'); }
     if (key === 'max_site_guests') v = Math.max(1, parseInt(v, 10) || 1);
+    if (key === 'arrival_email_days') { v = parseInt(v, 10); if (!(v >= 0 && v <= 14)) throw new HttpError(400, 'Arrival email days must be between 0 and 14 (0 turns the email off).'); }
     if (key === 'hold_days') { v = parseInt(v, 10); if (!(v >= 0 && v <= 30)) throw new HttpError(400, 'The reminder days must be between 0 and 30 (0 turns the reminder off).'); }
     if (key === 'rv_addons' || key === 'lot_addons') {
       if (!Array.isArray(v)) throw new HttpError(400, 'Invalid add-ons.');

@@ -281,6 +281,24 @@ async function arrivalInfo(b) {
   }
   return box(`Check-in begins at <strong>${esc(s.check_in_time)}</strong>.${a.place ? ` Your site is ${a.exact || a.campground ? 'at' : 'in'} <strong>${esc(a.place)}</strong>.` : ''} We’ll send you arrival details for your site before your stay. If you need directions sooner, just reply to this email.`, { title: 'When you arrive' });
 }
+// Sent automatically a couple of days before the stay: when, where, and what to bring.
+export async function arrivalDetails(b, itemName) {
+  const s = getSettings(), a = await arrivalPlace(b), isRv = b.kind === 'rv', first = b.customer_name.split(' ')[0];
+  const startAt = `${fmtDate(b.start_date)} · ${isRv ? s.rv_pickup_time : s.check_in_time}`, endAt = `${fmtDate(b.end_date)} · ${isRv ? s.rv_return_time : s.check_out_time}`;
+  const maps = a.exact ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a.place)}` : '';
+  const tips = isRv ? 'Please bring your driver’s license, proof of insurance and the security deposit. We’ll walk you through the RV before you head out.'
+    : 'If you’ll arrive later than planned, or need directions or help finding your site, just reply to this email.';
+  return sendMail({
+    kind: 'arrival_details', to: b.customer_email, subject: `${isRv ? 'Your pickup' : 'Your arrival'} on ${fmtShort(b.start_date)} · ${b.code}`,
+    html: layout({ preheader: `${isRv ? 'Pickup' : 'Check-in'}: ${startAt}`, hero: await unitPhoto(b), eyebrow: isRv ? 'Pickup details' : 'Arrival details', status: { label: 'Coming up', tone: 'ok' },
+      title: `${first}, ${isRv ? 'your trip is almost here' : 'your stay is almost here'}`,
+      intro: `Here is everything you need for ${esc(itemName)}.`,
+      body: rows([[isRv ? 'Pickup' : 'Check-in', startAt, true], [isRv ? 'Return' : 'Check-out', endAt], a.place ? ['Where', a.place] : null, ['Booking', b.code]])
+        + box(tips + ' Questions before you arrive? Reply to this email and we’ll help.', { title: isRv ? 'Before you arrive' : 'Good to know' }),
+      cta: maps ? { label: 'Open in Maps', url: maps } : { label: 'View your booking', url: manageUrl(b) } }),
+    text: plain([`${first}, your ${isRv ? 'trip' : 'stay'} is almost here.`, '', `${isRv ? 'Pickup' : 'Check-in'}: ${startAt}`, `${isRv ? 'Return' : 'Check-out'}: ${endAt}`, a.place ? `Where: ${a.place}` : '', '', tips, '', `View your booking: ${manageUrl(b)}`])
+  });
+}
 const bookingStatus = b => b.payment_status === 'paid' ? { label: 'Paid', tone: 'ok' } : b.status === 'confirmed' ? { label: 'Confirmed', tone: 'ok' } : { label: 'Pending', tone: 'warn' };
 
 // ---------- booking emails (guest) ----------
@@ -511,6 +529,9 @@ export const staffHoldReleased = (b, itemName, days) => staff('staff_hold_releas
 export const staffRequestWaiting = (b, itemName, days) => staff('staff_request_waiting', `Still waiting for you: request ${b.code} · ${itemName}`, 'A booking request is still waiting',
   [['Code', b.code, true], ['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['Unit', itemName], ['Dates', `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`]],
   p(`This request came in ${days} days ago and is still pending. The guest is waiting to hear from you, and the dates stay held until you decide. Open it in the back office to confirm it or cancel it.`), '#bookings', 'warn');
+export const staffSendPickup = (b, itemName, place) => staff('staff_send_pickup', `Send the pickup address: ${b.code} · ${itemName}`, 'A guest needs their pickup address',
+  [['Code', b.code, true], ['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['RV', itemName], ['Pickup', fmtDate(b.start_date)], place ? ['Pickup area', place] : null],
+  p('This rental starts soon and only the town is saved as its pickup location, so the guest has not been sent an address. Open the booking and use “Write an email” to send them the exact pickup address.'), '#bookings', 'warn');
 export const staffInquiry = (i, listingTitle) => staff('staff_inquiry', `New ${i.kind} inquiry · ${listingTitle}`, `New sales ${i.kind === 'info' ? 'question' : i.kind}`,
   [['Listing', listingTitle], ['From', `${i.name} · ${i.email}${i.phone ? ' · ' + i.phone : ''}`], i.offer_amount ? ['Offer', money(i.offer_amount), true] : null, i.preferred_date ? ['Preferred date', fmtDate(i.preferred_date)] : null],
   i.message ? quote(i.message) : '', '#inquiries');

@@ -133,6 +133,15 @@
     const listItem = (b, dateKey) => `<li data-bid="${b.id}" style="cursor:pointer"><span><strong>${esc(b.customer_name)}</strong><br><span class="small muted">${esc(b.item_name)} · ${esc(b.code)}</span></span><span class="small" style="text-align:right">${fmtDate(b[dateKey])}<br>${pill(b.status)}</span></li>`;
     $('#vActions').innerHTML = '<a class="btn btn-primary btn-sm" href="#bookings" id="newBk">+ New booking</a>';
     $('#newBk').onclick = e => { e.preventDefault(); newBookingModal(); };
+    // What to do next, in the order the work happens: answer requests, ask for payment, chase payment.
+    const td = s.todo || { confirm: [], ask: [], waiting: [] };
+    const todoItem = (b, right) => `<li data-bid="${b.id}" style="cursor:pointer"><span><strong>${esc(b.customer_name)}</strong><br><span class="small muted">${esc(b.item_name)} · ${esc(b.code)} · ${fmtDate(b.start_date)}</span></span><span class="small" style="text-align:right">${right}</span></li>`;
+    const todoCol = (title, hint, items, right) => `<div class="panel"><h3>${title} <span class="muted" style="font-weight:600">· ${items.length}</span></h3><p class="small muted" style="margin:-.4rem 0 .6rem">${hint}</p>${items.length ? `<ul class="mini-list">${items.slice(0, 8).map(b => todoItem(b, right(b))).join('')}</ul>${items.length > 8 ? `<p class="small muted" style="margin:.5rem 0 0">And ${items.length - 8} more under Bookings.</p>` : ''}` : '<p class="muted" style="margin:0">Nothing here.</p>'}</div>`;
+    const todoHtml = td.confirm.length + td.ask.length + td.waiting.length ? `<div class="admin-grid" style="margin-bottom:1.25rem">
+        ${todoCol('1. Confirm or decline', 'New requests waiting for your answer.', td.confirm, b => `${money2(b.total)}`)}
+        ${todoCol('2. Ask for payment', 'Confirmed, but no payment request sent yet.', td.ask, b => `${money2(b.owed)} due`)}
+        ${todoCol('3. Waiting for payment', 'Requested. Record it when the money arrives.', td.waiting, b => `${money2(b.owed)}<br>${b.overdue ? '<strong style="color:var(--sun-deep)">Overdue</strong>' : b.pay_due_date ? 'by ' + fmtDate(b.pay_due_date) : 'asked ' + fmtDate(b.pay_sent_at)}`)}
+      </div>` : '';
     $('#view').innerHTML = `
       <div class="kpis">
         <div class="kpi"><span>Rental revenue · this month</span><strong>${money(s.month_rental_revenue)}</strong><em>${money(s.collected_this_month)} collected</em></div>
@@ -141,6 +150,7 @@
         <div class="kpi"><span>Needs attention</span><strong>${s.pending_bookings + s.new_inquiries + s.new_messages + (s.unread_chats || 0)}</strong><em>${s.pending_bookings} pending · ${s.new_inquiries} inquiries · ${s.new_messages} messages · ${s.unread_chats || 0} chats</em></div>
         <div class="kpi"><span>Sales closed · YTD</span><strong>${money(s.ytd_sales)}</strong><em>${s.active_listings} active listings</em></div>
       </div>
+      ${todoHtml}
       <div class="admin-grid">
         <div class="panel"><h3>Revenue · last 6 months</h3>
           <div class="legend"><span><i style="background:var(--sun)"></i>Rentals & sites</span><span><i style="background:var(--palm-2)"></i>RV & lot sales</span></div>
@@ -153,7 +163,7 @@
         <div class="panel"><h3>Arrivals · next 7 days</h3>${s.arrivals.length ? `<ul class="mini-list">${s.arrivals.map(b => listItem(b, 'start_date')).join('')}</ul>` : '<p class="muted">No arrivals scheduled.</p>'}</div>
         <div class="panel"><h3>Departures · next 7 days</h3>${s.departures.length ? `<ul class="mini-list">${s.departures.map(b => listItem(b, 'end_date')).join('')}</ul>` : '<p class="muted">No departures scheduled.</p>'}</div>
       </div>`;
-    const all = [...s.arrivals, ...s.departures];
+    const all = [...s.arrivals, ...s.departures, ...td.confirm, ...td.ask, ...td.waiting];
     $$('[data-bid]').forEach(li => li.onclick = () => bookingModal(all.find(b => b.id === Number(li.dataset.bid)), dashboard));
   }
 
@@ -838,6 +848,8 @@
       <div class="panel"><h3>Operations & pricing</h3><div class="form-grid">
         <div class="field"><label>Sales tax rate (%)</label><input name="tax_pct" type="number" step="0.01" min="0" max="49" value="${(Number(s.tax_rate) * 100).toFixed(2)}"></div>
         ${text('max_site_guests', 'Max guests per RV site', 'number')}
+        <div class="field"><label>Email arrival details this many days before the stay</label><input name="arrival_email_days" type="number" min="0" max="14" value="${esc(s.arrival_email_days ?? 2)}">
+          <p class="small muted" style="margin:.35rem 0 0">Confirmed, paid-up guests are emailed their check-in or pickup time and address automatically. For an RV with only a town saved as its pickup location, you get a reminder to send the address yourself. 0 turns this off.</p></div>
         ${text('check_in_time', 'Site check-in time')}${text('check_out_time', 'Site check-out time')}
         ${text('rv_pickup_time', 'RV pickup time')}${text('rv_return_time', 'RV return time')}
       </div></div>

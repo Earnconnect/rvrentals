@@ -315,6 +315,8 @@ export const DEFAULT_SETTINGS = {
   rv_pickup_time: '2:00 PM',
   rv_return_time: '11:00 AM',
   max_site_guests: 8,
+  // Days before arrival that the guest is emailed their arrival details. 0 turns the email off.
+  arrival_email_days: 2,
   rv_addons: [
     { id: 'delivery', name: 'Delivery & setup (within 50 miles)', price: 195, per: 'stay' },
     { id: 'protection', name: 'Damage protection plan', price: 29, per: 'night' },
@@ -588,6 +590,8 @@ export async function initSchema() {
   if (!await hasColumn('bookings', 'pay_preference')) await db.exec('ALTER TABLE bookings ADD COLUMN pay_preference TEXT; ALTER TABLE bookings ADD COLUMN pay_asked_at TEXT;');
   // When the guest said they had sent a payment (and any note they added). Cleared once staff record a payment.
   if (!await hasColumn('bookings', 'paid_claimed_at')) await db.exec('ALTER TABLE bookings ADD COLUMN paid_claimed_at TEXT; ALTER TABLE bookings ADD COLUMN paid_claim_note TEXT;');
+  // When the arrival details were emailed to the guest (or staff were reminded to send the pickup address).
+  if (!await hasColumn('bookings', 'arrival_sent_at')) await db.exec('ALTER TABLE bookings ADD COLUMN arrival_sent_at TEXT');
   // When the lease agreement was emailed to the guest (blank until the booking is confirmed and paid in full).
   if (!await hasColumn('bookings', 'lease_sent_at')) await db.exec('ALTER TABLE bookings ADD COLUMN lease_sent_at TEXT');
   // Payments recorded before the payment history existed become one entry each, so totals keep adding up.
