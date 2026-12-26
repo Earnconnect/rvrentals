@@ -1252,6 +1252,12 @@
       ${tracker}
       ${payNote}
       <div class="alert ${b.status === 'cancelled' ? 'alert-warn' : 'alert-ok'}">${esc(next)}</div>
+      ${b.interest_asked_at && ['pending', 'confirmed'].includes(b.status) && b.payment_status !== 'paid' ? `<div class="panel no-print" id="interest" style="margin-bottom:1.25rem;border:2px solid var(--palm-2)">
+        ${b.interest_yes_at ? `<h3 style="margin:0 0 .3rem">Thanks, we’re keeping your booking</h3><p class="muted" style="margin:0">You told us on ${fmtDate(String(b.interest_yes_at).slice(0, 10))} that you still want it. We’ll be in touch by email.</p>`
+        : `<h3 style="margin:0 0 .3rem">Do you still want this booking?</h3>
+        <p class="muted" style="margin:0 0 .8rem">We haven’t heard back from you. Let us know either way so we can keep your dates or free them for another guest.</p>
+        <div style="display:flex;gap:.6rem;flex-wrap:wrap"><button type="button" class="btn btn-primary" id="keepBtn">Yes, keep my booking</button>${canCancel ? '<button type="button" class="btn btn-ghost" id="dropBtn">No, cancel it</button>' : ''}</div>`}
+      </div>` : ''}
       ${['confirmed', 'checked_in', 'completed'].includes(b.status) && (b.payment_status === 'paid' || (b.first_month_paid && b.status !== 'completed')) ? `<p class="no-print" style="margin:0 0 1.25rem"><a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="/api/bookings/${encodeURIComponent(b.code)}/lease.pdf?email=${encodeURIComponent(b.customer_email)}">Download your ${isRv ? 'rental agreement' : 'lease agreement'} (PDF)</a></p>` : ''}
       <div class="panel" style="margin-bottom:1.25rem">
         <div style="display:grid;grid-template-columns:160px 1fr;gap:1.25rem;align-items:center">
@@ -1327,6 +1333,14 @@
       try { const r = await api(`/bookings/${b.code}/pay`, { method: 'POST', body: { email } }); location.href = r.checkout_url; }
       catch (e) { toast(e.message, true); pay.disabled = false; }
     };
+    if (location.hash === '#interest' && $('#interest')) setTimeout(() => $('#interest').scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);
+    const keep = $('#keepBtn');
+    if (keep) keep.onclick = async () => {
+      keep.disabled = true;
+      try { await api(`/bookings/${b.code}/still-interested`, { method: 'POST', body: { email } }); toast('Thanks. We’ve let our team know.'); render(); }
+      catch (e) { toast(e.message, true); keep.disabled = false; }
+    };
+    if ($('#dropBtn')) $('#dropBtn').onclick = () => $('#cancelBtn')?.click();
     const cancel = $('#cancelBtn');
     if (cancel) cancel.onclick = async () => {
       if (!confirm(`Cancel booking ${b.code}?\n\n${S.cancellation_policy}`)) return;

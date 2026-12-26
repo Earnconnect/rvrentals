@@ -246,7 +246,16 @@
           <button type="button" class="btn btn-dark btn-sm" id="pdSend">✉ Email payment request</button>
           <button type="button" class="btn btn-ghost btn-sm" id="pdSave">Save without sending</button>
           <span class="small muted">${b.pay_sent_at ? `Last emailed ${fmtDate(b.pay_sent_at)}.` : 'Not emailed yet.'}</span>
-        </div></div>`}
+        </div>
+        ${['pending', 'confirmed'].includes(b.status) ? `<div style="border-top:1px solid var(--line);margin-top:.85rem;padding-top:.75rem">
+          <strong>No reply from the guest?</strong>
+          <p class="small muted" style="margin:.2rem 0 .6rem">Ask ${esc(b.customer_name.split(' ')[0])} whether they still want this booking. They can answer “Yes, keep my booking”, cancel it, or reply to the email.</p>
+          ${b.interest_yes_at ? `<div class="alert alert-ok" style="margin:0 0 .6rem">They answered <strong>yes, still interested</strong> on ${fmtDate(b.interest_yes_at)}.</div>` : ''}
+          <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">
+            <button type="button" class="btn btn-ghost btn-sm" id="pdInterest">✉ Ask if they’re still interested</button>
+            <span class="small muted">${b.interest_asked_at ? `Asked ${fmtDate(b.interest_asked_at)}.${b.interest_yes_at ? '' : ' No answer yet.'}` : 'Not asked yet.'}</span>
+          </div></div>` : ''}
+        </div>`}
       ${b.status === 'cancelled' ? '' : `<p class="small muted" style="margin:.85rem 0 0"><strong>${b.kind === 'rv' ? 'Rental agreement' : 'Lease agreement'}:</strong>
         ${b.lease_sent_at ? `emailed to the guest on ${fmtDate(b.lease_sent_at)}.` : ['confirmed', 'checked_in'].includes(b.status) && (b.payment_status === 'paid' || (b.due_now > 0 && b.amount_paid + 0.005 >= b.due_now)) ? 'ready. It goes out with the next confirmation you send.' : 'emailed to the guest as a PDF once this booking is confirmed and paid in full.'}
         <a href="/api/admin/bookings/${b.id}/lease.pdf" target="_blank" rel="noopener">${b.lease_sent_at ? 'View the PDF' : 'Preview the PDF'}</a></p>`}
@@ -308,6 +317,13 @@
       };
       $('#pdSave', m.el).onclick = e => submit(false, e.currentTarget);
       $('#pdSend', m.el).onclick = e => submit(true, e.currentTarget);
+      const ask = $('#pdInterest', m.el);
+      if (ask) ask.onclick = async () => {
+        if (!confirm(`Email ${b.customer_email} asking whether they still want this booking?`)) return;
+        ask.disabled = true; pd.err.innerHTML = '';
+        try { const r = await api(`/bookings/${b.id}/ask-interest`, { method: 'POST', body: {} }); toast(`Asked ${r.to} if they’re still interested`); m.close(); after?.(); bookingModal(r.booking, after); }
+        catch (e) { pd.err.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; ask.disabled = false; }
+      };
     }
     $('[data-compose]', m.el).onclick = () => { m.close(); emailModal({ to: b.customer_email, name: b.customer_name, subject: `About your booking ${b.code}`, booking: b }); };
     $('[data-resend]', m.el).onclick = async e => {

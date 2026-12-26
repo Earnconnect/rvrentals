@@ -590,6 +590,8 @@ export async function initSchema() {
   if (!await hasColumn('bookings', 'pay_preference')) await db.exec('ALTER TABLE bookings ADD COLUMN pay_preference TEXT; ALTER TABLE bookings ADD COLUMN pay_asked_at TEXT;');
   // When the guest said they had sent a payment (and any note they added). Cleared once staff record a payment.
   if (!await hasColumn('bookings', 'paid_claimed_at')) await db.exec('ALTER TABLE bookings ADD COLUMN paid_claimed_at TEXT; ALTER TABLE bookings ADD COLUMN paid_claim_note TEXT;');
+  // When staff asked the guest whether they still want the booking, and when the guest said yes.
+  if (!await hasColumn('bookings', 'interest_asked_at')) await db.exec('ALTER TABLE bookings ADD COLUMN interest_asked_at TEXT; ALTER TABLE bookings ADD COLUMN interest_yes_at TEXT;');
   // When the arrival details were emailed to the guest (or staff were reminded to send the pickup address).
   if (!await hasColumn('bookings', 'arrival_sent_at')) await db.exec('ALTER TABLE bookings ADD COLUMN arrival_sent_at TEXT');
   // When the lease agreement was emailed to the guest (blank until the booking is confirmed and paid in full).

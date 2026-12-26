@@ -281,6 +281,21 @@ async function arrivalInfo(b) {
   }
   return box(`Check-in begins at <strong>${esc(s.check_in_time)}</strong>.${a.place ? ` Your site is ${a.exact || a.campground ? 'at' : 'in'} <strong>${esc(a.place)}</strong>.` : ''} We’ll send you arrival details for your site before your stay. If you need directions sooner, just reply to this email.`, { title: 'When you arrive' });
 }
+// Sent by staff when a guest has gone quiet: do they still want the booking?
+export async function stillInterested(b, itemName) {
+  const first = b.customer_name.split(' ')[0], owed = balanceOf(b);
+  return sendMail({
+    kind: 'still_interested', to: b.customer_email, subject: `Do you still want your booking? · ${b.code}`,
+    html: layout({ preheader: `Let us know either way so we can keep or free your dates · ${itemName}`, hero: await unitPhoto(b), eyebrow: 'Quick question', status: { label: 'Waiting to hear from you', tone: 'warn' },
+      title: `${first}, are you still interested?`,
+      intro: `We haven’t heard back from you about booking <strong>${esc(b.code)}</strong>, and we’d like to know whether to keep your dates for you.`,
+      body: box('<strong>Still want it?</strong> Tap the button below and choose “Yes, keep my booking”, or simply reply to this email.<br><strong>Changed your mind?</strong> No problem. Reply to let us know, or cancel from the same page, so the dates can go to another guest.', { tone: 'info', title: 'Let us know either way' })
+        + (owed > 0 ? p('If we don’t hear from you, we may need to release your dates.') : '')
+        + bookingRows(b, itemName),
+      cta: { label: 'Answer now', url: `${manageUrl(b)}#interest` } }),
+    text: plain([`${first}, are you still interested in booking ${b.code} (${itemName})?`, '', 'We haven’t heard back from you. Reply to this email to tell us either way, or answer here:', `${manageUrl(b)}#interest`])
+  });
+}
 // Sent automatically a couple of days before the stay: when, where, and what to bring.
 export async function arrivalDetails(b, itemName) {
   const s = getSettings(), a = await arrivalPlace(b), isRv = b.kind === 'rv', first = b.customer_name.split(' ')[0];
@@ -532,6 +547,9 @@ export const staffRequestWaiting = (b, itemName, days) => staff('staff_request_w
 export const staffSendPickup = (b, itemName, place) => staff('staff_send_pickup', `Send the pickup address: ${b.code} · ${itemName}`, 'A guest needs their pickup address',
   [['Code', b.code, true], ['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['RV', itemName], ['Pickup', fmtDate(b.start_date)], place ? ['Pickup area', place] : null],
   p('This rental starts soon and only the town is saved as its pickup location, so the guest has not been sent an address. Open the booking and use “Write an email” to send them the exact pickup address.'), '#bookings', 'warn');
+export const staffStillInterested = (b, itemName) => staff('staff_still_interested', `Still interested: ${b.customer_name} · ${b.code}`, 'A guest still wants their booking',
+  [['Code', b.code, true], ['Guest', `${b.customer_name} · ${b.customer_email}${b.customer_phone ? ' · ' + b.customer_phone : ''}`], ['Unit', itemName], ['Dates', `${fmtDate(b.start_date)} – ${fmtDate(b.end_date)}`]],
+  p('They answered “Yes, keep my booking” on their booking page. Follow up with them by email to arrange the payment.'), '#bookings', 'ok');
 export const staffInquiry = (i, listingTitle) => staff('staff_inquiry', `New ${i.kind} inquiry · ${listingTitle}`, `New sales ${i.kind === 'info' ? 'question' : i.kind}`,
   [['Listing', listingTitle], ['From', `${i.name} · ${i.email}${i.phone ? ' · ' + i.phone : ''}`], i.offer_amount ? ['Offer', money(i.offer_amount), true] : null, i.preferred_date ? ['Preferred date', fmtDate(i.preferred_date)] : null],
   i.message ? quote(i.message) : '', '#inquiries');

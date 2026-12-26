@@ -587,6 +587,16 @@ api.get('/bookings/:code/lease.pdf', rateLimit(10, 60000), async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-store');
   res.send(lease.buffer);
 });
+// The guest answers "yes, I still want this booking" from their booking page. Staff are told.
+api.post('/bookings/:code/still-interested', rateLimit(8, 60000), async (req, res) => {
+  const b = await findBookingForCustomer(req.params.code, req.body?.email);
+  if (!['pending', 'confirmed'].includes(b.status)) throw new HttpError(409, 'This booking is no longer waiting for an answer.');
+  if (!b.interest_yes_at) {
+    await db.prepare("UPDATE bookings SET interest_yes_at = datetime('now') WHERE id = ?").run(b.id);
+    mail.queue(mail.staffStillInterested, b, await unitName(b));
+  }
+  res.json(await publicBooking(await db.prepare('SELECT * FROM bookings WHERE id = ?').get(b.id)));
+});
 api.post('/bookings/:code/pay', rateLimit(10, 60000), async (req, res) => {
   const b = await findBookingForCustomer(req.params.code, req.body?.email);
   if (!onlinePayments()) throw new HttpError(400, 'Online payments are not enabled. You can pay at check-in.');
@@ -1175,6 +1185,18 @@ admin.put('/bookings/:id/payment-details', async (req, res) => {
   }
   res.json({ sent, to: b.customer_email, booking: hydrate(await db.prepare(`${BOOKINGS_SQL} WHERE b.id = ?`).get(b.id)) });
 });
+// Emails a guest who has gone quiet, asking whether they still want the booking.
+admin.post('/bookings/:id/ask-interest', async (req, res) => {
+  const b = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(req.params.id));
+  if (!b) throw new HttpError(404, 'Booking not found.');
+  if (!['pending', 'confirmed'].includes(b.status)) throw new HttpError(400, 'This can only be sent for a pending or confirmed booking.');
+  if (!mail.mailEnabled()) throw new HttpError(400, 'Email is not set up. Add RESEND_API_KEY to the .env file.');
+  const r = await mail.stillInterested(b, await unitName(b));
+  // A 400 so staff see the reason (the error handler hides the details of 5xx errors).
+  if (!r.ok) throw new HttpError(400, 'The email couldn’t be sent: ' + r.error);
+  await db.prepare("UPDATE bookings SET interest_asked_at = datetime('now'), interest_yes_at = NULL WHERE id = ?").run(b.id);
+  res.json({ ok: true, to: b.customer_email, booking: hydrate(await db.prepare(`${BOOKINGS_SQL} WHERE b.id = ?`).get(b.id)) });
+});
 admin.post('/bookings/:id/email', async (req, res) => {
   const b = await db.prepare('SELECT * FROM bookings WHERE id = ?').get(Number(req.params.id));
   if (!b) throw new HttpError(404, 'Booking not found.');
@@ -1289,6 +1311,7 @@ async function bookingStatusFacts(b, unit) {
     b.status !== 'cancelled' ? (b.lease_sent_at ? `The ${agreement} was emailed to the client on ${String(b.lease_sent_at).slice(0, 10)}. It is for their records; they do not need to sign or return it.`
       : `The ${agreement} has not been sent yet. It is emailed automatically once the booking is confirmed and paid (in full, or the first month of a monthly stay).`) : '',
     balance > 0 && String(b.pay_details || mail.standardPayText()).trim() ? `Note about payment for this client: ${String(b.pay_details || mail.standardPayText()).trim()}` : '',
+    b.interest_asked_at ? `On ${String(b.interest_asked_at).slice(0, 10)} staff emailed the client asking whether they still want the booking. ${b.interest_yes_at ? `The client answered yes on ${String(b.interest_yes_at).slice(0, 10)}.` : 'The client has not answered yet.'}` : '',
     b.pay_sent_at ? `A payment request was emailed to the client on ${String(b.pay_sent_at).slice(0, 10)}${b.pay_request_amount ? `, asking for ${usd(b.pay_request_amount)}` : ''}${b.pay_due_date ? ` by ${b.pay_due_date}` : ''}.` : '',
     b.notes ? `The client’s own note on the booking: “${str(b.notes, 400)}”` : '',
     `What happens next: ${next}`
