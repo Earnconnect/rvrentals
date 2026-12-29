@@ -855,7 +855,7 @@
     const area = (k, l) => `<div class="field full"><label>${l}</label><textarea name="${k}">${esc(s[k])}</textarea></div>`;
     $('#view').innerHTML = `<form id="sForm" class="admin-grid" style="grid-template-columns:minmax(0, 1fr)">
       <div class="panel"><h3>Business</h3><div class="form-grid">
-        ${text('business_name', 'Business name')}${text('tagline', 'Tagline')}${text('email', 'Bookings email', 'email')}${text('support_email', 'Support email', 'email')}
+        ${text('business_name', 'Business name')}${text('tagline', 'Tagline')}${text('email', 'Bookings email', 'email')}${text('hotline', 'Bookings hotline (shown on the website; blank hides it)')}${text('support_email', 'Support email', 'email')}
         ${text('address', 'Address')}${text('hours', 'Office hours')}${text('hero_title', 'Home page headline')}${text('hero_subtitle', 'Home page subheadline')}
       </div></div>
       <div class="panel"><h3>Locations</h3>

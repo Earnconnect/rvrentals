@@ -47,6 +47,9 @@
     calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
     arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>'
   };
+  // The bookings hotline: a number to dial, and the same number written the way people read it.
+  const telHref = n => 'tel:' + String(n || '').replace(/[^\d+]/g, '');
+  const telText = n => { const d = String(n || '').replace(/\D/g, ''), m = d.match(/^1?(\d{3})(\d{3})(\d{4})$/); return m ? `+1 (${m[1]}) ${m[2]}-${m[3]}` : String(n || '').trim(); };
   const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
   const banner = (eyebrow, title, text, key) => `<section class="page-banner">${photo(key, '', { large: true, eager: true })}
     <div class="hero-sparks" aria-hidden="true">${[[12, 30, 0], [24, 66, 2.2], [37, 22, 4.1], [49, 58, 1.3], [61, 30, 3.4], [72, 70, .6], [83, 40, 5], [92, 62, 2.8]].map(([x, y, d]) => `<i style="left:${x}%;top:${y}%;animation-delay:-${d}s"></i>`).join('')}</div>
@@ -55,7 +58,7 @@
   const assurance = () => `<div class="assurance">
     <div>${icon('lock')}Secure booking · instant confirmation code</div>
     <div>${icon('calendar')}Taxes and fees shown before you book</div>
-    <div>${icon('mail')}Questions? <a href="mailto:${esc(S.email)}">${esc(S.email)}</a></div></div>`;
+    <div>${icon('mail')}Questions? ${S.hotline ? `Call <a href="${esc(telHref(S.hotline))}">${esc(telText(S.hotline))}</a> or email ` : ''}<a href="mailto:${esc(S.email)}">${esc(S.email)}</a></div></div>`;
 
   function gallery(kind, item) {
     const g = window.RFArt.gallery(kind, item);
@@ -1394,6 +1397,7 @@
           <h3>Main office</h3>
           <dl class="dl" style="grid-template-columns:1fr">
             <dt>Address</dt><dd>${esc(S.address)}</dd>
+            ${S.hotline ? `<dt>Bookings hotline</dt><dd><a href="${esc(telHref(S.hotline))}">${esc(telText(S.hotline))}</a></dd>` : ''}
             <dt>Bookings</dt><dd><a href="mailto:${esc(S.email)}">${esc(S.email)}</a></dd>
             ${S.support_email ? `<dt>Support</dt><dd><a href="mailto:${esc(S.support_email)}">${esc(S.support_email)}</a></dd>` : ''}
             <dt>Office hours</dt><dd>${esc(S.hours)}</dd>
@@ -1530,11 +1534,12 @@
     $('#brand').innerHTML = window.RFArt.lockup();
     $('#footBrand').innerHTML = window.RFArt.lockup(true);
     $('#topHours').textContent = S.hours ? `Office hours: ${S.hours}` : '';
+    if (S.hotline && $('#topPhone')) { $('#topPhone').textContent = `Bookings hotline: ${telText(S.hotline)}`; $('#topPhone').href = telHref(S.hotline); $('#topPhone').hidden = false; }
     $('#topEmail').textContent = S.email || '';
     $('#topEmail').href = `mailto:${S.email || ''}`;
     $('#footEmail').href = `mailto:${S.email || ''}`;
     $('#footTagline').textContent = S.tagline || '';
-    $('#footContact').innerHTML = `<li>${esc(S.address)}</li><li>Bookings: <a href="mailto:${esc(S.email)}">${esc(S.email)}</a></li>${S.support_email ? `<li>Support: <a href="mailto:${esc(S.support_email)}">${esc(S.support_email)}</a></li>` : ''}<li>${esc(S.hours)}</li>`;
+    $('#footContact').innerHTML = `<li>${esc(S.address)}</li>${S.hotline ? `<li>Bookings hotline: <a href="${esc(telHref(S.hotline))}">${esc(telText(S.hotline))}</a></li>` : ''}<li>Bookings: <a href="mailto:${esc(S.email)}">${esc(S.email)}</a></li>${S.support_email ? `<li>Support: <a href="mailto:${esc(S.support_email)}">${esc(S.support_email)}</a></li>` : ''}<li>${esc(S.hours)}</li>`;
     render();
   }
   boot();

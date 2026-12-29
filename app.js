@@ -422,7 +422,7 @@ function setSessionCookie(res, token, maxAge) {
 // =================== PUBLIC API ===================
 const api = express.Router();
 
-// Settings the website may see. The business no longer takes calls, so no phone number is ever published.
+// Settings the website may see. The only phone number published is the bookings hotline (the `hotline` setting).
 function publicSettings() {
   const { notify_email, reply_email, google_site_verification, phone, pay_accounts, paygate_enabled, paygate_endpoint, paygate_wallet, paygate_checkout_domain, paygate_provider, paygate_methods, scout_user, scout_password, ai_api_url, ai_model, ai_api_key, ...pub } = getSettings();
   pub.locations = (pub.locations || []).map(({ phone, ...l }) => l);
@@ -1612,6 +1612,7 @@ admin.put('/settings', async (req, res) => {
       }));
       if (new Set(v.map(l => l.state)).size !== v.length) throw new HttpError(400, 'Each state can only be listed once in Locations.');
     }
+    if (key === 'hotline') { v = str(v, 30); if (v && v.replace(/\D/g, '').length < 7) throw new HttpError(400, 'The hotline number looks too short. Enter the full number, or leave it blank to hide it.'); }
     if (key === 'support_email') { v = str(v, 160).toLowerCase(); if (v && !EMAIL_RE.test(v)) throw new HttpError(400, 'Support email is not a valid address.'); }
     if (key === 'reply_email') { v = str(v, 160).toLowerCase(); if (v && !EMAIL_RE.test(v)) throw new HttpError(400, 'Reply inbox is not a valid email address.'); }
     if (key === 'notify_email') { v = str(v, 160).toLowerCase(); if (v && !EMAIL_RE.test(v)) throw new HttpError(400, 'Staff notification email is not a valid address.'); }

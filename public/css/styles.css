@@ -51,7 +51,7 @@ p { margin: 0 0 1em; }
 .topbar .container { display: flex; justify-content: space-between; gap: 1rem; padding: .45rem 0; }
 .topbar a { color: #fff; text-decoration: none; font-weight: 600; }
 .topbar a:hover { text-decoration: underline; }
-.topbar-links { display: flex; gap: 1.25rem; }
+.topbar-links { display: flex; gap: .2rem 1.25rem; flex-wrap: wrap; justify-content: center; }
 @media (max-width: 640px) { #topHours, #topEmail { display: none; } .topbar .container { justify-content: center; } }
 .site-header { position: sticky; top: 0; z-index: 50; background: rgba(255, 255, 255, .9); backdrop-filter: saturate(1.4) blur(12px); -webkit-backdrop-filter: saturate(1.4) blur(12px); border-bottom: 1px solid rgba(19, 32, 30, .08); }
 .site-header .container { display: flex; align-items: center; gap: 1rem; height: 76px; }

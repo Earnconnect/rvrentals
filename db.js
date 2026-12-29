@@ -271,6 +271,8 @@ export const DEFAULT_SETTINGS = {
   business_name: 'STAYCAMPRV LLC',
   tagline: 'RV rentals, campgrounds & RV sales across Florida, Arizona, Utah and Colorado',
   phone: '',
+  // The bookings hotline shown on the website. Blank hides it.
+  hotline: '+14695160834',
   email: 'bookings@staycamp.online',
   support_email: 'support@staycamp.online',
   notify_email: '',
